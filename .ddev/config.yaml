@@ -1,7 +1,9 @@
 name: traceway
+# PHP 8.6 needs DDEV v1.25.6 or later: brew upgrade ddev, then ddev restart.
+ddev_version_constraint: ">= v1.25.6"
 type: laravel
 docroot: apps/app/public
-php_version: "8.5"
+php_version: "8.6"
 webserver_type: nginx-fpm
 xdebug_enabled: false
 additional_hostnames: []
@@ -46,7 +48,7 @@ web_extra_daemons:
 
 # docroot: <relative_path> # Relative path to the directory containing index.php.
 
-# php_version: "8.5"  # PHP version to use, "5.6" through "8.5"
+# php_version: "8.6"  # PHP version to use, "5.6" through "8.6"
 
 # You can explicitly specify the webimage but this
 # is not recommended, as the images are often closely tied to DDEV's behavior,

@@ -1,6 +1,6 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.29
 
-FROM php:8.5-fpm-alpine AS base
+FROM php:8.6-fpm-alpine AS base
 
 ENV BUN_INSTALL=/usr/local/bun
 ENV PATH="${BUN_INSTALL}/bin:${PATH}"
@@ -21,12 +21,31 @@ RUN apk add --no-cache \
     su-exec \
     unzip
 
-RUN curl -fsSL https://bun.sh/install | bash -s bun-v1.4.4 \
+RUN curl -fsSL https://bun.sh/install | bash -s bun-v1.4.5 \
     && ln -sf "${BUN_INSTALL}/bin/bun" /usr/local/bin/bun
 
-ADD --chmod=0755 https://github.com/mlocati/docker-php-extension-installer/releases/download/2.12.0/install-php-extensions /usr/local/bin/
+ADD --chmod=0755 https://github.com/mlocati/docker-php-extension-installer/releases/download/2.13.4/install-php-extensions /usr/local/bin/
 
-RUN install-php-extensions pdo_sqlite sqlite3 zip exif pcntl intl opcache bcmath excimer @composer
+# PHP 8.6 images no longer bundle mbstring, so it is listed here.
+RUN install-php-extensions pdo_sqlite sqlite3 zip exif pcntl intl opcache bcmath mbstring @composer
+
+# Sentry's profiler. Excimer 1.2.7, the newest on PECL, does not build on
+# PHP 8.6; the fix is on master but not released. Build that commit until a
+# release has it, then go back to `install-php-extensions excimer` above.
+ARG EXCIMER_COMMIT=51fb329e9595c1b4fd5a7823f44076be73fa2113
+RUN apk add --no-cache --virtual .excimer-build $PHPIZE_DEPS \
+    && mkdir /tmp/excimer \
+    && curl -fsSL "https://codeload.github.com/wikimedia/mediawiki-php-excimer/tar.gz/${EXCIMER_COMMIT}" \
+        | tar -xz --strip-components=1 -C /tmp/excimer \
+    && cd /tmp/excimer \
+    && phpize \
+    && ./configure \
+    && make -j"$(nproc)" \
+    && make install \
+    && docker-php-ext-enable excimer \
+    && cd / \
+    && rm -rf /tmp/excimer \
+    && apk del .excimer-build
 
 WORKDIR /var/www/html
 

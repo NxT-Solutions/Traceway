@@ -127,4 +127,4 @@ monkeyc -f monkey.jungle -d edge840 -y ~/.connectiq/developer_key.der -o bin/tra
 - **Simulator:** `connectiq`, then `monkeydo bin/traceway.prg edge840`. In the app settings, set the address to the DDEV site, or to a `ddev share` URL if the simulator rejects the local certificate.
 - **On a device:** copy `bin/traceway.prg` into `GARMIN/APPS` over USB.
 
-Every product in `manifest.xml` builds with SDK 9.2.0. The manifest version stays `0.0.0`, and a release sets the real one.
+Every product in `manifest.xml` builds with SDK 9.3.0. The manifest version stays `0.0.0`, and a release sets the real one.
