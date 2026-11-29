@@ -29,7 +29,8 @@ defineProps({
       td, th, div, p, a, h1, span { font-family: 'Segoe UI', Arial, sans-serif !important; }
     </style>
     <![endif]-->
-    <style raw>
+  </Raw>
+    <style>
       .tw-body { margin: 0; padding: 0; width: 100%; background-color: #f6f3ea; -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
       .tw-canvas { background-color: #f6f3ea; }
       .tw-card { background-color: #fffcf6; border: 1px solid #e6e1d4; border-radius: 16px; }
@@ -44,7 +45,8 @@ defineProps({
       .tw-foot { padding: 20px 8px 0; font-family: 'Avenir Next', 'Segoe UI', Helvetica, Arial, sans-serif; font-size: 12px; line-height: 18px; color: #4f5f5a; mso-line-height-rule: exactly; }
       .tw-foot-link { color: #4f5f5a; text-decoration: underline; }
     </style>
-    <style raw embed>
+  <Raw>
+    <style>
       :root { color-scheme: light dark; supported-color-schemes: light dark; }
       a[x-apple-data-detectors] { color: inherit !important; text-decoration: none !important; font-size: inherit !important; font-family: inherit !important; font-weight: inherit !important; line-height: inherit !important; }
       u + #body a { color: inherit; text-decoration: none; font-size: inherit; font-family: inherit; font-weight: inherit; line-height: inherit; }
