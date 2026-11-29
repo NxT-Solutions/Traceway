@@ -26,9 +26,9 @@ it('normalizes a rider email and name', function (): void {
 });
 
 it('keeps a rider id and a name at the edges of the allowed length', function (): void {
-    expect((new RiderId(1))->value)->toBe(1)
-        ->and((new RiderName('A'))->value)->toBe('A')
-        ->and((new RiderName(str_repeat('a', 255)))->value)->toHaveLength(255);
+    expect(new RiderId(1)->value)->toBe(1)
+        ->and(new RiderName('A')->value)->toBe('A')
+        ->and(new RiderName(str_repeat('a', 255))->value)->toHaveLength(255);
 });
 
 it('rejects a rider id, name, or email that cannot identify a rider', function (string $kind): void {

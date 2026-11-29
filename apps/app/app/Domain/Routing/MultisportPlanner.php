@@ -137,7 +137,7 @@ final readonly class MultisportPlanner
         $gained = $best->distanceMetres - $generatedRoute->distanceMetres;
 
         if ($bestSide !== null && $gained > 0 && abs($best->distanceMetres - $target) > $target * 0.05) {
-            $scale = max(0.3, min(3.0, ($target - $generatedRoute->distanceMetres) / $gained));
+            $scale = clamp(($target - $generatedRoute->distanceMetres) / $gained, 0.3, 3.0);
             $via = Detour::vias($from, $to, $detourLength, $roadFactor, $scale)[$bestSide] ?? null;
 
             if ($via !== null) {

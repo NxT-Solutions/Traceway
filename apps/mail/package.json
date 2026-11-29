@@ -7,6 +7,6 @@
         "build": "maizzle build"
     },
     "dependencies": {
-        "@maizzle/framework": "^6.3.0"
+        "@maizzle/framework": "^6.4.1"
     }
 }

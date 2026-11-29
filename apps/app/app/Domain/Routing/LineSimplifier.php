@@ -127,7 +127,7 @@ final class LineSimplifier
             return hypot($point[0] - $start[0], $point[1] - $start[1]);
         }
 
-        $share = max(0.0, min(1.0, (($point[0] - $start[0]) * $dx + ($point[1] - $start[1]) * $dy) / $lengthSquared));
+        $share = clamp((($point[0] - $start[0]) * $dx + ($point[1] - $start[1]) * $dy) / $lengthSquared, 0.0, 1.0);
 
         return hypot($point[0] - ($start[0] + $share * $dx), $point[1] - ($start[1] + $share * $dy));
     }

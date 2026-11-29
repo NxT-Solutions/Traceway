@@ -118,6 +118,6 @@ it('refuses a swim with no points, too many, or a point off the map', function (
 ]);
 
 it('keeps a swim of twenty points on the edge of the map', function (): void {
-    expect((new SwimLeg(array_fill(0, 20, [180.0, 90.0])))->coordinates)->toHaveCount(20)
-        ->and((new SwimLeg([[-180.0, -90.0]]))->coordinates)->toBe([[-180.0, -90.0]]);
+    expect(new SwimLeg(array_fill(0, 20, [180.0, 90.0]))->coordinates)->toHaveCount(20)
+        ->and(new SwimLeg([[-180.0, -90.0]])->coordinates)->toBe([[-180.0, -90.0]]);
 });

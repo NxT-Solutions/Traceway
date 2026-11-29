@@ -19,7 +19,7 @@ it('shows the branded page for a share link with a bad signature', function (): 
 
 it('hides the cause of a server error behind the branded page', function (): void {
     config(['app.debug' => false]);
-    Route::get('/_test/boom', fn () => throw new RuntimeException('database password is hunter2'));
+    Route::get('/_test/boom', fn (): never => throw new RuntimeException('database password is hunter2'));
 
     $this->get('/_test/boom')
         ->assertInternalServerError()

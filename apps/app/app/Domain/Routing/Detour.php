@@ -58,8 +58,8 @@ final class Detour
         $latitude = $point[1] + $northMetres / self::METRES_PER_DEGREE;
 
         return [
-            max(-180.0, min(180.0, $longitude)),
-            max(-90.0, min(90.0, $latitude)),
+            clamp($longitude, -180.0, 180.0),
+            clamp($latitude, -90.0, 90.0),
         ];
     }
 }

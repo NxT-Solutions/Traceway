@@ -88,7 +88,7 @@ The device already knows the map. Traceway gives it the course.
 
 | Part | Stack |
 |---|---|
-| Planner, `apps/app` | Laravel 13, PHP 8.5, Inertia 3, React 19, TypeScript, Tailwind CSS 4, MapLibre GL |
+| Planner, `apps/app` | Laravel 13, PHP 8.6, Inertia 3, React 19, TypeScript, Tailwind CSS 4, MapLibre GL |
 | Content site, `apps/web` | Astro |
 | Account mail, `apps/mail` | Maizzle 6, built to inlined HTML for Outlook and dark mode |
 | Routing | Valhalla by default. GraphHopper and OSRM are drop-in drivers. |

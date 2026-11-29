@@ -5,7 +5,7 @@
 services:
     graphhopper:
         container_name: ddev-${DDEV_SITENAME}-graphhopper
-        image: israelhikingmap/graphhopper:10.2
+        image: israelhikingmap/graphhopper:11.0
         profiles:
             - routing
         restart: "no"

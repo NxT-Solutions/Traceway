@@ -10,7 +10,7 @@ covers(DeviceName::class);
 uses()->group('mutation');
 
 it('keeps a name a head unit can show', function (string $input, string $expected): void {
-    expect((new DeviceName($input))->value)->toBe($expected);
+    expect(new DeviceName($input)->value)->toBe($expected);
 })->with([
     'plain' => ['Morning loop', 'Morning loop'],
     'trimmed' => ['  Dawn ride  ', 'Dawn ride'],
