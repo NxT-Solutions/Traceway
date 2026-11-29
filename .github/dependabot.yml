@@ -18,6 +18,11 @@ updates:
     groups:
       app-js-minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # vite-plus pins vitest to one exact version. These move with vite-plus,
+      # to the version its package.json names, or the stories load two vitests.
+      - dependency-name: vitest
+      - dependency-name: "@vitest/*"
 
   - package-ecosystem: npm
     directory: /apps/web
