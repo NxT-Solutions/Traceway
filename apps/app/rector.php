@@ -33,13 +33,8 @@ return RectorConfig::configure()
         ServerVariableToRequestFacadeRector::class => [__DIR__.'/tests/Browser'],
     ])
     ->withCache('/tmp/rector')
-    // Rector 2.8's parallel workers stop on routes/console.php with
-    // "array_merge(): Argument #2 must be of type array, ClosureType given";
-    // one process reads it fine, in about a minute from a cold cache. Turn
-    // parallel back on once a release no longer does.
-    ->withoutParallel()
     ->withImportNames()
-    ->withPhpSets(php85: true)
+    ->withPhpSets(php86: true)
     ->withComposerBased(laravel: true, phpunit: true)
     ->withPreparedSets(
         deadCode: true,
@@ -50,9 +45,6 @@ return RectorConfig::configure()
         privatization: true,
         naming: true,
         namedArgs: true,
-        instanceOf: true,
-        if: true,
-        earlyReturn: true,
         carbon: true,
         rectorPreset: true,
         phpunitCodeQuality: true,

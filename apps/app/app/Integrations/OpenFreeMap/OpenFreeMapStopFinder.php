@@ -62,7 +62,7 @@ final readonly class OpenFreeMapStopFinder implements StopFinder
         // Each tile is read as it comes, so only its stops are kept.
         $this->openFreeMapConnector->pool(
             requests: $requests,
-            concurrency: max(1, min(count($requests), 8)),
+            concurrency: clamp(count($requests), 1, 8),
             responseHandler: function (Response $response, int|string $key) use (&$found, $tiles): void {
                 try {
                     $found[(string) $key] = $this->stopsIn($response, $tiles[(string) $key]);
@@ -199,12 +199,12 @@ final readonly class OpenFreeMapStopFinder implements StopFinder
     private function tile(float $longitude, float $latitude): array
     {
         $count = 2 ** self::ZOOM;
-        $latitude = max(-85.0511, min(85.0511, $latitude));
+        $latitude = clamp($latitude, -85.0511, 85.0511);
         $radians = deg2rad($latitude);
         $x = (int) floor(($longitude + 180.0) / 360.0 * $count);
         $y = (int) floor((1.0 - log(tan($radians) + 1.0 / cos($radians)) / M_PI) / 2.0 * $count);
 
-        return [max(0, min($count - 1, $x)), max(0, min($count - 1, $y))];
+        return [clamp($x, 0, $count - 1), clamp($y, 0, $count - 1)];
     }
 
     /**

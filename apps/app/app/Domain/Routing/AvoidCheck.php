@@ -89,7 +89,7 @@ final class AvoidCheck
             $length += hypot($flat[$index][0] - $flat[$index - 1][0], $flat[$index][1] - $flat[$index - 1][1]);
         }
 
-        $needed = max(5.0, min(self::RIDDEN_METRES, $length / 2));
+        $needed = clamp($length / 2, 5.0, self::RIDDEN_METRES);
         $ridden = 0.0;
 
         for ($index = 1, $count = count($line); $index < $count; $index++) {
@@ -165,7 +165,7 @@ final class AvoidCheck
             }
 
             $along = (($point[0] - $a[0]) * $dx + ($point[1] - $a[1]) * $dy) / $lengthSquared;
-            $progress = max(0.0, min(1.0, $along));
+            $progress = clamp($along, 0.0, 1.0);
             $metres = hypot($point[0] - ($a[0] + $progress * $dx), $point[1] - ($a[1] + $progress * $dy));
 
             if ($best === null || $metres < $best['metres']) {

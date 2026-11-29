@@ -110,7 +110,7 @@ final class LoopSearch
             return $scale;
         }
 
-        return min(1.45, max(0.5, $scale * ($targetMetres / $generatedRoute->distanceMetres)));
+        return clamp($scale * ($targetMetres / $generatedRoute->distanceMetres), 0.5, 1.45);
     }
 
     /**

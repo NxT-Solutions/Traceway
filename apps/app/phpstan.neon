@@ -14,7 +14,7 @@ parameters:
 
     level: max
 
-    phpVersion: 80500
+    phpVersion: 80600
 
     strictRules:
         disallowedLooseComparison: true

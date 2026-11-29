@@ -26,8 +26,8 @@ final class LoopClosure
         $plans = [];
 
         foreach ([0.4, 0.62, 0.9] as $scale) {
-            $radius = max(700.0, min($remaining * $scale, 25_000.0));
-            $viaRadius = (int) max(250, min(1_200, $radius * 0.28));
+            $radius = clamp($remaining * $scale, 700.0, 25_000.0);
+            $viaRadius = (int) clamp($radius * 0.28, 250, 1_200);
 
             foreach ([70.0, 120.0, 240.0, 290.0] as $offset) {
                 $heading = fmod($arrival + $offset, 360.0);

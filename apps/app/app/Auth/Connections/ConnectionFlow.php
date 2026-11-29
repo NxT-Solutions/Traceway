@@ -243,7 +243,7 @@ final readonly class ConnectionFlow
     {
         [$local, $domain] = explode('@', $email->value, 2);
 
-        return mb_substr($local, 0, 1).str_repeat('•', max(1, min(6, mb_strlen($local) - 1))).'@'.$domain;
+        return mb_substr($local, 0, 1).str_repeat('•', clamp(mb_strlen($local) - 1, 1, 6)).'@'.$domain;
     }
 
     /**

@@ -113,7 +113,7 @@ final class RouteCleanliness
      */
     public static function doubledCost(float $doubled, float $lineMetres): float
     {
-        return 2 * $doubled / max(1.0, min($lineMetres, 40_000.0));
+        return 2 * $doubled / clamp($lineMetres, 1.0, 40_000.0);
     }
 
     /**
@@ -1141,7 +1141,7 @@ final class RouteCleanliness
             return $start;
         }
 
-        $progress = max(0.0, min(1.0, ((($px - $ax) * $dx) + (($py - $ay) * $dy)) / $lengthSquared));
+        $progress = clamp(((($px - $ax) * $dx) + (($py - $ay) * $dy)) / $lengthSquared, 0.0, 1.0);
 
         return [($ax + ($progress * $dx)) / $lonScale, ($ay + ($progress * $dy)) / $latScale];
     }

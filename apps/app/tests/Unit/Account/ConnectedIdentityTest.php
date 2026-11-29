@@ -42,15 +42,15 @@ it('rejects an account without a number the service gave it', function (string $
 ])->throws(InvalidArgumentException::class, 'A connected account needs the number the service gave it.');
 
 it('keeps the number as the service gave it, trimmed, up to 191 characters', function (): void {
-    expect((new ConnectedIdentity(ConnectionProvider::Google, '  4711 '))->providerUserId)->toBe('4711')
-        ->and((new ConnectedIdentity(ConnectionProvider::Google, str_repeat('9', 191)))->providerUserId)->toHaveLength(191)
-        ->and((new ConnectedIdentity(ConnectionProvider::Discord, '001234.abcdef-ü'))->providerUserId)->toBe('001234.abcdef-ü');
+    expect(new ConnectedIdentity(ConnectionProvider::Google, '  4711 ')->providerUserId)->toBe('4711')
+        ->and(new ConnectedIdentity(ConnectionProvider::Google, str_repeat('9', 191))->providerUserId)->toHaveLength(191)
+        ->and(new ConnectedIdentity(ConnectionProvider::Discord, '001234.abcdef-ü')->providerUserId)->toBe('001234.abcdef-ü');
 });
 
 it('trusts an email as confirmed only when there is one', function (): void {
-    expect((new ConnectedIdentity(ConnectionProvider::Google, '4711', emailVerified: true))->emailVerified)->toBeFalse()
-        ->and((new ConnectedIdentity(ConnectionProvider::Google, '4711', new Email('road@gmail.test'), emailVerified: true))->emailVerified)->toBeTrue()
-        ->and((new ConnectedIdentity(ConnectionProvider::Google, '4711', new Email('road@gmail.test')))->emailVerified)->toBeFalse();
+    expect(new ConnectedIdentity(ConnectionProvider::Google, '4711', emailVerified: true)->emailVerified)->toBeFalse()
+        ->and(new ConnectedIdentity(ConnectionProvider::Google, '4711', new Email('road@gmail.test'), emailVerified: true)->emailVerified)->toBeTrue()
+        ->and(new ConnectedIdentity(ConnectionProvider::Google, '4711', new Email('road@gmail.test'))->emailVerified)->toBeFalse();
 });
 
 it('reads what the service sent, normalised', function (): void {

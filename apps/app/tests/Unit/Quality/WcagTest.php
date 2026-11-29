@@ -250,9 +250,9 @@ function relativeLuminance(array $oklch): float
     $long **= 3;
     $medium **= 3;
     $short **= 3;
-    $red = max(0.0, min(1.0, (4.0767416621 * $long) - (3.3077115913 * $medium) + (0.2309699292 * $short)));
-    $green = max(0.0, min(1.0, (-1.2684380046 * $long) + (2.6097574011 * $medium) - (0.3413193965 * $short)));
-    $blue = max(0.0, min(1.0, (-0.0041960863 * $long) - (0.7034186147 * $medium) + (1.7076147010 * $short)));
+    $red = clamp((4.0767416621 * $long) - (3.3077115913 * $medium) + (0.2309699292 * $short), 0.0, 1.0);
+    $green = clamp((-1.2684380046 * $long) + (2.6097574011 * $medium) - (0.3413193965 * $short), 0.0, 1.0);
+    $blue = clamp((-0.0041960863 * $long) - (0.7034186147 * $medium) + (1.7076147010 * $short), 0.0, 1.0);
 
     return (0.2126 * $red) + (0.7152 * $green) + (0.0722 * $blue);
 }

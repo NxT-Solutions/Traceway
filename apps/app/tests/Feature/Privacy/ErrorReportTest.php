@@ -120,7 +120,7 @@ it('sends Sentry the fault, not the rider', function (): void {
     $events = keepSentryEvents();
     $secret = riderSecrets();
     $user = User::factory()->create(['email' => $secret['email']]);
-    Route::post('/_test/report/{token}', fn () => throw new RuntimeException('The map server is down.'))
+    Route::post('/_test/report/{token}', fn (): never => throw new RuntimeException('The map server is down.'))
         ->middleware('web');
 
     $this->actingAs($user)

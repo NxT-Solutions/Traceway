@@ -234,7 +234,7 @@ final class FitCourse
             return pack('v', 0xFFFF);
         }
 
-        return pack('v', max(0, min(0xFFFE, (int) round(($metres + 500) * 5))));
+        return pack('v', clamp((int) round(($metres + 500) * 5), 0, 0xFFFE));
     }
 
     /**

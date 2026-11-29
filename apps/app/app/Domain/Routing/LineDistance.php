@@ -132,7 +132,7 @@ final readonly class LineDistance
             $px = ($point[0] - $from[0]) * $metresPerLongitude;
             $py = ($point[1] - $from[1]) * self::METRES_PER_DEGREE;
             $lengthSquared = $dx * $dx + $dy * $dy;
-            $share = $lengthSquared > 0.0 ? max(0.0, min(1.0, ($px * $dx + $py * $dy) / $lengthSquared)) : 0.0;
+            $share = $lengthSquared > 0.0 ? clamp(($px * $dx + $py * $dy) / $lengthSquared, 0.0, 1.0) : 0.0;
             $gap = hypot($px - $share * $dx, $py - $share * $dy);
 
             if ($best === null || $gap < $best['gap']) {
