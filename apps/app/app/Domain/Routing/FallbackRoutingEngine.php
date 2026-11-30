@@ -86,7 +86,7 @@ final readonly class FallbackRoutingEngine implements LineFollower, RoutingEngin
             try {
                 return $backup();
             } catch (RuntimeException $runtimeException) {
-                throw new MapServerBusy($mapServerBusy->getMessage(), $mapServerBusy->getCode(), previous: $runtimeException);
+                throw new MapServerBusy($mapServerBusy->getMessage(), $mapServerBusy->getCode(), $runtimeException, $mapServerBusy->retryAfterSeconds);
             }
         }
     }

@@ -6,14 +6,18 @@ namespace App\Http\Controllers;
 
 use App\Domain\Routing\Details\RouteDetailsSource;
 use App\Domain\Routing\LineDistance;
+use App\Domain\Routing\MapServerBusy;
 use App\Domain\Routing\MovingTime;
 use App\Http\Requests\RouteDetailsRequest;
+use App\Http\Responses\MapServerBusyResponse;
 use App\Http\Responses\PlannedRouteDetailsResponse;
 use Illuminate\Http\JsonResponse;
+use OpenApi\Attributes\Header;
 use OpenApi\Attributes\JsonContent;
 use OpenApi\Attributes\Post;
 use OpenApi\Attributes\RequestBody;
 use OpenApi\Attributes\Response;
+use OpenApi\Attributes\Schema;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
 use Throwable;
 
@@ -49,7 +53,13 @@ class RouteDetailsController extends Controller
     )]
     #[Response(
         response: HttpResponse::HTTP_BAD_GATEWAY,
-        description: 'The map server did not answer.',
+        description: 'The map server answered, but could not describe the line.',
+        content: new JsonContent(ref: '#/components/schemas/Error'),
+    )]
+    #[Response(
+        response: HttpResponse::HTTP_SERVICE_UNAVAILABLE,
+        description: 'The map server is busy or could not be reached. Ask again after Retry-After.',
+        headers: [new Header(header: 'Retry-After', description: 'Seconds to wait before asking again.', schema: new Schema(type: 'integer'))],
         content: new JsonContent(ref: '#/components/schemas/Error'),
     )]
     public function __invoke(RouteDetailsRequest $routeDetailsRequest, RouteDetailsSource $routeDetailsSource): JsonResponse
@@ -59,6 +69,9 @@ class RouteDetailsController extends Controller
 
         try {
             $routeDetails = $routeDetailsSource->road($sport, $coordinates);
+        } catch (MapServerBusy $mapServerBusy) {
+            // Not reported: the planner waits as long as it is told, and asks again.
+            return new MapServerBusyResponse($mapServerBusy, 'The map is busy, so the climb and the turns come a little later.')->json();
         } catch (Throwable $throwable) {
             report($throwable);
 

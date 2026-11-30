@@ -238,16 +238,41 @@ function csrfToken(): string {
     return token === undefined ? '' : decodeURIComponent(token);
 }
 
+/** The map server was busy: ask again after this many seconds. */
+export type DetailsBusy = { busy: true; retryAfterSeconds: number };
+
+/** How long to wait when a busy answer does not say. */
+const BUSY_RETRY_SECONDS = 30;
+
+/** The longest wait a busy answer is taken at: Traceway's rest from the map server. */
+const BUSY_RETRY_MOST_SECONDS = 120;
+
+export function isDetailsBusy(
+    answer: PlannedRouteDetails | DetailsBusy | null,
+): answer is DetailsBusy {
+    return answer !== null && 'busy' in answer;
+}
+
+/** The seconds in a Retry-After header, kept between one second and Traceway's rest. */
+function retryAfterSeconds(header: string | null): number {
+    const seconds = header === null ? Number.NaN : Number(header);
+
+    return Number.isFinite(seconds)
+        ? Math.min(BUSY_RETRY_MOST_SECONDS, Math.max(1, Math.round(seconds)))
+        : BUSY_RETRY_SECONDS;
+}
+
 /**
  * Asks the planner for the details of a finished line, with its time at an
- * easy pace (read it with readMovingSeconds). Null when the map server did not
- * answer: the route still works without them.
+ * easy pace (read it with readMovingSeconds). Busy, with how long to wait,
+ * when the map server is busy for a moment. Null when they did not come for
+ * another reason: the route still works without them.
  */
-export async function fetchDetails(
+export async function askDetails(
     sport: string,
     coordinates: Coordinate[],
     signal: AbortSignal,
-): Promise<PlannedRouteDetails | null> {
+): Promise<PlannedRouteDetails | DetailsBusy | null> {
     const response = await fetch('/routes/details', {
         method: 'POST',
         headers: {
@@ -259,6 +284,15 @@ export async function fetchDetails(
         signal,
     });
 
+    if (response.status === 503) {
+        return {
+            busy: true,
+            retryAfterSeconds: retryAfterSeconds(
+                response.headers.get('Retry-After'),
+            ),
+        };
+    }
+
     if (!response.ok) {
         return null;
     }
@@ -266,6 +300,20 @@ export async function fetchDetails(
     const body: unknown = await response.json();
 
     return isRouteDetails(body) ? body : null;
+}
+
+/**
+ * The details of a finished line, asked once. Null when they did not come,
+ * busy or not: the route still works without them.
+ */
+export async function fetchDetails(
+    sport: string,
+    coordinates: Coordinate[],
+    signal: AbortSignal,
+): Promise<PlannedRouteDetails | null> {
+    const answer = await askDetails(sport, coordinates, signal);
+
+    return isDetailsBusy(answer) ? null : answer;
 }
 
 function isStop(value: unknown): value is Stop {

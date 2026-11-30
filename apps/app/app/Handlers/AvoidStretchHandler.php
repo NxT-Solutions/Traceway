@@ -9,6 +9,7 @@ use App\Contracts\Auth\CurrentRider;
 use App\Contracts\Routes\AvoidedStretchRepository;
 use App\Domain\Routing\AvoidedStretch;
 use App\Domain\Routing\EdgeFinder;
+use App\Domain\Routing\MapServerBusy;
 use App\Domain\Routing\RoadEdge;
 use App\Routes\StretchToAvoid;
 use App\Routes\TooManyAvoidedStretches;
@@ -27,7 +28,8 @@ final readonly class AvoidStretchHandler
      * close enough to the tap.
      *
      * @throws TooManyAvoidedStretches
-     * @throws RuntimeException when the router did not answer.
+     * @throws MapServerBusy when the router is busy or could not be reached.
+     * @throws RuntimeException when the router refused the lookup, or its answer could not be read.
      */
     public function handle(AvoidStretchCommand $avoidStretchCommand): ?AvoidedStretch
     {

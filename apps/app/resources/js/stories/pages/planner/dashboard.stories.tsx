@@ -740,16 +740,30 @@ export const DaylightWaitsForTheClimb: Story = {
     },
 };
 
-/** The map server did not give the climb: there is no time, and the daylight line says so beside the sun. */
+/** How many times the story that runs now was asked for a climb. */
+let climbsAsked = 0;
+/** When the story that runs now was asked for a climb, in milliseconds since the page opened. */
+let climbAskedAt: number[] = [];
+
+/**
+ * The map server could not describe the line: there is no time, and the daylight line says so beside the sun. A
+ * fault is not a busy map, so the climb is not asked for again.
+ */
 export const DetailsFail: Story = {
     beforeEach: ({ msw }) => {
+        climbsAsked = 0;
         msw.use(
-            http.post('/routes/details', () =>
-                HttpResponse.json(
-                    { message: 'The map server did not answer.' },
+            http.post('/routes/details', () => {
+                climbsAsked += 1;
+
+                return HttpResponse.json(
+                    {
+                        message:
+                            'The climb and the turns did not load. The route still works.',
+                    },
                     { status: 502 },
-                ),
-            ),
+                );
+            }),
         );
     },
     play: async ({ canvasElement }) => {
@@ -769,6 +783,125 @@ export const DetailsFail: Story = {
             daylight.getByText(/^Sunset is at \d\d:\d\d\.$/),
         ).toBeVisible();
         await expect(daylight.queryByText(/^Start by/)).toBeNull();
+        await expect(climbsAsked).toBe(1);
+    },
+};
+
+/** What the details answer while the map server is busy: wait a second, then ask again. */
+function busyClimb(): Response {
+    return HttpResponse.json(
+        {
+            message:
+                'The map is busy, so the climb and the turns come a little later.',
+        },
+        { status: 503, headers: { 'Retry-After': '1' } },
+    );
+}
+
+/**
+ * A busy map server says how long to wait. Until then, the daylight line says the map is busy, not that the climb did
+ * not load. The planner asks again by itself, and the climb and the time come.
+ */
+export const DetailsBusyThenLoad: Story = {
+    beforeEach: ({ msw }) => {
+        climbsAsked = 0;
+        msw.use(
+            http.post('/routes/details', async ({ request }) => {
+                climbsAsked += 1;
+
+                if (climbsAsked === 1) {
+                    return busyClimb();
+                }
+
+                const body = (await request.json()) as {
+                    sport: string;
+                    coordinates: Coordinate[];
+                };
+
+                return HttpResponse.json({
+                    ...detailsAlong(body.coordinates, body.sport),
+                    moving_seconds: movingSeconds,
+                });
+            }),
+        );
+    },
+    play: async ({ canvasElement, step }) => {
+        const panelElement = await panelOf(canvasElement);
+        const panel = within(panelElement);
+        const daylight = within(
+            await panel.findByRole('region', { name: 'Daylight' }, answer),
+        );
+        const watch = watchFor(panelElement, 'The climb did not load');
+
+        await step('The map is busy, so the time waits', async () => {
+            await expect(
+                await daylight.findByText(
+                    'The map is busy, so the climb and the time come a little later.',
+                    {},
+                    answer,
+                ),
+            ).toBeVisible();
+        });
+
+        await step('The planner asks again, and the time comes', async () => {
+            await expect(
+                await daylight.findByText(
+                    /^About .* at an easy pace, plus stops\.$/,
+                    {},
+                    answer,
+                ),
+            ).toBeVisible();
+            await expect(
+                daylight.queryByText(
+                    'The map is busy, so the climb and the time come a little later.',
+                ),
+            ).toBeNull();
+            await expect(climbsAsked).toBeGreaterThanOrEqual(2);
+            watch.stop();
+            await expect(watch.seen()).toBe(false);
+        });
+    },
+};
+
+/**
+ * A map server that stays busy is asked three more times, each after the wait it gives. Then the daylight line says
+ * the climb did not load, as for any other failure.
+ */
+export const DetailsStayBusy: Story = {
+    beforeEach: ({ msw }) => {
+        climbsAsked = 0;
+        climbAskedAt = [];
+        msw.use(
+            http.post('/routes/details', () => {
+                climbsAsked += 1;
+                climbAskedAt.push(performance.now());
+
+                return busyClimb();
+            }),
+        );
+    },
+    play: async ({ canvasElement }) => {
+        const panel = within(await panelOf(canvasElement));
+        const daylight = within(
+            await panel.findByRole('region', { name: 'Daylight' }, answer),
+        );
+
+        await expect(
+            await daylight.findByText(
+                'The climb did not load, so there is no time for this route.',
+                {},
+                { timeout: 15_000 },
+            ),
+        ).toBeVisible();
+        await expect(climbsAsked).toBe(4);
+        // Each time, the planner waited the second the map server asked for before asking again.
+        for (const [index, at] of climbAskedAt.entries()) {
+            if (index > 0) {
+                await expect(
+                    at - (climbAskedAt[index - 1] ?? 0),
+                ).toBeGreaterThanOrEqual(1000);
+            }
+        }
     },
 };
 

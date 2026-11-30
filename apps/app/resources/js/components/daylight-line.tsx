@@ -86,8 +86,8 @@ export function DaylightLine({
     at: Coordinate;
     /** About how long the route takes at an easy pace, in seconds, with the climbs and no stops. */
     movingSeconds: number | null;
-    /** Whether the time is still coming with the climb, has come, or did not come. */
-    time: 'loading' | 'ready' | 'failed';
+    /** Whether the time is still coming with the climb, waits on a busy map, has come, or did not come. */
+    time: 'loading' | 'waiting' | 'ready' | 'failed';
     /** The route ends more than 300 m from its start. */
     endsAway: boolean;
     /** A run, trail run, walk, or hike. */
@@ -125,7 +125,9 @@ export function DaylightLine({
           ? `About ${duration(seconds)} at an easy pace, plus stops.`
           : time === 'loading'
             ? null
-            : 'The climb did not load, so there is no time for this route.';
+            : time === 'waiting'
+              ? 'The map is busy, so the climb and the time come a little later.'
+              : 'The climb did not load, so there is no time for this route.';
     const dark = reading !== null && inTheDark(reading);
     const Icon =
         reading?.sun.kind === 'sun_down' || reading?.sun.kind === 'polar_night'

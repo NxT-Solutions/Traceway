@@ -11,13 +11,16 @@ use App\Domain\Routing\AvoidedStretch;
 use App\Domain\Routing\MapServerBusy;
 use App\Http\Requests\AvoidStretchRequest;
 use App\Http\Responses\AvoidedStretchResponse;
+use App\Http\Responses\MapServerBusyResponse;
 use App\Models\User;
 use App\Routes\TooManyAvoidedStretches;
 use Illuminate\Http\JsonResponse;
+use OpenApi\Attributes\Header;
 use OpenApi\Attributes\JsonContent;
 use OpenApi\Attributes\Post;
 use OpenApi\Attributes\RequestBody;
 use OpenApi\Attributes\Response;
+use OpenApi\Attributes\Schema;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
 use Throwable;
@@ -54,7 +57,8 @@ class AvoidStretchController extends Controller
     )]
     #[Response(
         response: HttpResponse::HTTP_SERVICE_UNAVAILABLE,
-        description: 'The routing engine is busy or did not answer. Try again in a moment.',
+        description: 'The routing engine is busy or did not answer. Try again in a moment. Retry-After says how long to wait, when it is known.',
+        headers: [new Header(header: 'Retry-After', description: 'Seconds to wait before asking again. Sent when the map server is busy or could not be reached.', schema: new Schema(type: 'integer'))],
         content: new JsonContent(ref: '#/components/schemas/Error'),
     )]
     public function __invoke(AvoidStretchRequest $avoidStretchRequest, DispatchesCommands $dispatchesCommands): JsonResponse
@@ -75,10 +79,8 @@ class AvoidStretchController extends Controller
             return response()->json([
                 'message' => 'You already avoid '.TooManyAvoidedStretches::MOST.' roads. Remove one you no longer need first.',
             ], HttpResponse::HTTP_UNPROCESSABLE_ENTITY);
-        } catch (MapServerBusy) {
-            return response()->json([
-                'message' => 'The map is busy. Try again in a moment.',
-            ], HttpResponse::HTTP_SERVICE_UNAVAILABLE);
+        } catch (MapServerBusy $mapServerBusy) {
+            return new MapServerBusyResponse($mapServerBusy, 'The map is busy. Try again in a moment.')->json();
         } catch (Throwable $throwable) {
             // Only the kind of failure: the request holds where the rider is.
             report(new RuntimeException('Avoiding a stretch failed with '.$throwable::class.'.'));

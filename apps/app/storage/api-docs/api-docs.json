@@ -49,7 +49,15 @@
                         }
                     },
                     "503": {
-                        "description": "The routing engine is busy or did not answer. Try again in a moment.",
+                        "description": "The routing engine is busy or did not answer. Try again in a moment. Retry-After says how long to wait, when it is known.",
+                        "headers": {
+                            "Retry-After": {
+                                "description": "Seconds to wait before asking again. Sent when the map server is busy or could not be reached.",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            }
+                        },
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1560,7 +1568,25 @@
                         }
                     },
                     "502": {
-                        "description": "The map server did not answer.",
+                        "description": "The map server answered, but could not describe the line.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "The map server is busy or could not be reached. Ask again after Retry-After.",
+                        "headers": {
+                            "Retry-After": {
+                                "description": "Seconds to wait before asking again.",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            }
+                        },
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -2488,7 +2514,15 @@
                         }
                     },
                     "503": {
-                        "description": "The routing engine is busy or did not answer. Try again in a moment.",
+                        "description": "The routing engine is busy or did not answer. Try again in a moment. Retry-After says how long to wait, when it is known.",
+                        "headers": {
+                            "Retry-After": {
+                                "description": "Seconds to wait before asking again. Sent when the map server is busy or could not be reached.",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            }
+                        },
                         "content": {
                             "application/json": {
                                 "schema": {

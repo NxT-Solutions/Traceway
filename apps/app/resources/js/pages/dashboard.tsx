@@ -118,8 +118,10 @@ import {
 } from '@/lib/route-arrows';
 import {
     addDetailLayers,
+    askDetails,
     fetchDetails,
     fetchStops,
+    isDetailsBusy,
     markChosen,
     type PlannedRouteDetails,
     pointAlong,
@@ -882,6 +884,8 @@ const snapRadius = 36;
 const farthestSnapMetres = 500;
 /** How many changes Undo can take back. */
 const mostUndoSteps = 30;
+/** How many more times a line's details are asked for while the map server is busy. */
+const detailsBusyTries = 3;
 /** A nudged loop this far off the length asked for says so. */
 const nudgeOffShare = 0.25;
 /**
@@ -2334,6 +2338,11 @@ export default function Dashboard() {
         [roadDetails, stops],
     );
     const [detailsLoading, setDetailsLoading] = useState(false);
+    // The line whose details the map server was too busy for: they are asked
+    // again once it says, and until then its time waits on a busy map.
+    const [detailsWaitingLine, setDetailsWaitingLine] = useState<
+        Coordinate[] | null
+    >(null);
     // The height of the climb and the turns last shown. While the next ones
     // load, the block in their place keeps it, so the panel does not jump
     // and a second click does not land on Save.
@@ -2383,7 +2392,9 @@ export default function Dashboard() {
         ? movingSeconds !== null
             ? 'ready'
             : 'failed'
-        : 'loading';
+        : detailLine !== null && detailsWaitingLine === detailLine
+          ? 'waiting'
+          : 'loading';
     // The sun is read where a single route ends, or at a multisport start.
     const daylightAt: Coordinate | null =
         shown === null
@@ -3136,6 +3147,7 @@ export default function Dashboard() {
         // line, it waits for the answer rather than saying it did not load.
         setRoadDetails(null);
         setDetailsSettledLine(null);
+        setDetailsWaitingLine(null);
         setStops([]);
 
         if (detailLine === null || detailLine.length < 2) {
@@ -3145,20 +3157,51 @@ export default function Dashboard() {
         }
 
         const controller = new AbortController();
-        setDetailsLoading(true);
-        const timer = window.setTimeout(() => {
-            fetchDetails(detailSport, detailLine, controller.signal)
-                .then((found) => {
-                    setRoadDetails(found);
-                    setDetailsSettledLine(detailLine);
-                    setDetailsLoading(false);
+        let again: number | undefined;
+        const settle = (found: PlannedRouteDetails | null): void => {
+            setRoadDetails(found);
+            setDetailsSettledLine(detailLine);
+            setDetailsWaitingLine(null);
+            setDetailsLoading(false);
+        };
+        // A busy map server says how long to wait. The line waits that long, and a
+        // little more so open planners do not all ask at once, then asks again.
+        const ask = (triesLeft: number): void => {
+            askDetails(detailSport, detailLine, controller.signal)
+                .then((answer) => {
+                    if (controller.signal.aborted) {
+                        return;
+                    }
+
+                    if (!isDetailsBusy(answer)) {
+                        settle(answer);
+
+                        return;
+                    }
+
+                    if (triesLeft === 0) {
+                        settle(null);
+
+                        return;
+                    }
+
+                    setDetailsWaitingLine(detailLine);
+                    const seconds = answer.retryAfterSeconds;
+                    again = window.setTimeout(
+                        () => ask(triesLeft - 1),
+                        seconds * 1000 +
+                            Math.random() * Math.min(3000, seconds * 250),
+                    );
                 })
                 .catch(() => {
                     if (!controller.signal.aborted) {
-                        setDetailsSettledLine(detailLine);
-                        setDetailsLoading(false);
+                        settle(null);
                     }
                 });
+        };
+        setDetailsLoading(true);
+        const timer = window.setTimeout(() => {
+            ask(detailsBusyTries);
             fetchStops(detailSport, detailLine, controller.signal)
                 .then((found) => setStops(found ?? []))
                 .catch(() => {});
@@ -3166,6 +3209,7 @@ export default function Dashboard() {
 
         return () => {
             window.clearTimeout(timer);
+            window.clearTimeout(again);
             controller.abort();
         };
     }, [detailLine, detailSport]);

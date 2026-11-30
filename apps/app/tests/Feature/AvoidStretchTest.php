@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Domain\Routing\Distance;
+use App\Domain\Routing\MapServerBusy;
 use App\Integrations\Valhalla\Polyline;
 use App\Integrations\Valhalla\ValhallaConnector;
 use App\Models\AvoidedStretch;
@@ -13,8 +14,10 @@ use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Exceptions;
 use Saloon\Config;
+use Saloon\Exceptions\Request\FatalRequestException;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
+use Saloon\Http\PendingRequest;
 
 uses(RefreshDatabase::class);
 
@@ -128,13 +131,57 @@ it('says so when no road is close enough', function (): void {
     expect(AvoidedStretch::query()->count())->toBe(0);
 });
 
-it('says the map is busy when the router does not answer', function (): void {
+it('says the map is busy, and reports nothing, when the router does not answer', function (): void {
+    Exceptions::fake();
     Config::sleepUsing(sleepHandler: static fn (): null => null);
     edgeConnector(MockResponse::make([], 503), MockResponse::make([], 503));
 
     $this->actingAs(User::factory()->create())
         ->postJson(route('routes.avoided.store'), ['latitude' => 51.05, 'longitude' => 3.722, 'sport' => 'road'])
-        ->assertServiceUnavailable();
+        ->assertServiceUnavailable()
+        ->assertHeader('Retry-After', (string) MapServerBusy::RETRY_SECONDS);
+
+    Exceptions::assertNothingReported();
+    expect(AvoidedStretch::query()->count())->toBe(0);
+});
+
+it('says the map is busy, without asking again or reporting it, when the router turns the lookup away', function (): void {
+    Exceptions::fake();
+    $mock = edgeConnector(MockResponse::make(['error_code' => 429, 'error' => 'Too many requests'], 429));
+
+    $this->actingAs(User::factory()->create())
+        ->postJson(route('routes.avoided.store'), ['latitude' => 51.05, 'longitude' => 3.722, 'sport' => 'road'])
+        ->assertServiceUnavailable()
+        ->assertHeader('Retry-After', (string) MapServerBusy::RETRY_SECONDS);
+
+    $mock->assertSentCount(1);
+    Exceptions::assertNothingReported();
+    expect(AvoidedStretch::query()->count())->toBe(0);
+});
+
+it('says the map is busy, and reports nothing, when the router cannot be reached', function (): void {
+    Exceptions::fake();
+    edgeConnector(MockResponse::make()->throw(fn (PendingRequest $pendingRequest): FatalRequestException => new FatalRequestException(new RuntimeException('Connection refused'), $pendingRequest)));
+
+    $this->actingAs(User::factory()->create())
+        ->postJson(route('routes.avoided.store'), ['latitude' => 51.05, 'longitude' => 3.722, 'sport' => 'road'])
+        ->assertServiceUnavailable()
+        ->assertJsonPath('message', 'The map is busy. Try again in a moment.');
+
+    Exceptions::assertNothingReported();
+    expect(AvoidedStretch::query()->count())->toBe(0);
+});
+
+it('reports a lookup the router refuses, by its kind only', function (): void {
+    Exceptions::fake();
+    edgeConnector(MockResponse::make(['error' => 'Bad request'], 400));
+
+    $this->actingAs(User::factory()->create())
+        ->postJson(route('routes.avoided.store'), ['latitude' => 51.0573, 'longitude' => 3.7291, 'sport' => 'road'])
+        ->assertServiceUnavailable()
+        ->assertHeaderMissing('Retry-After');
+
+    Exceptions::assertReported(fn (RuntimeException $runtimeException): bool => $runtimeException->getMessage() === 'Avoiding a stretch failed with RuntimeException.');
 });
 
 it('says the map is busy, and asks and reports nothing, while Traceway rests from the map server', function (): void {

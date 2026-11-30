@@ -92,9 +92,9 @@ const meta = {
         },
         time: {
             control: 'inline-radio',
-            options: ['loading', 'ready', 'failed'],
+            options: ['loading', 'waiting', 'ready', 'failed'],
             description:
-                'Whether the time is still coming with the climb, has come, or did not come.',
+                'Whether the time is still coming with the climb, waits on a busy map, has come, or did not come.',
         },
         endsAway: {
             control: 'boolean',
@@ -342,6 +342,18 @@ export const TimeLoading: Story = {
     args: { time: 'loading', movingSeconds: null },
     play: async ({ canvasElement }) => {
         await expectLines(canvasElement, ['Sunset is at 16:41.']);
+    },
+};
+
+/** The map server is busy, so the climb is asked for again in a moment. Until then, the line says so beside the sun. */
+export const TimeWaiting: Story = {
+    args: { time: 'waiting', movingSeconds: null },
+    play: async ({ canvas, canvasElement }) => {
+        await expectLines(canvasElement, [
+            'The map is busy, so the climb and the time come a little later.',
+            'Sunset is at 16:41.',
+        ]);
+        await expect(canvas.queryByRole('button')).not.toBeInTheDocument();
     },
 };
 

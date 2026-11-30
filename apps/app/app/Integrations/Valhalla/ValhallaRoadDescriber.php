@@ -119,6 +119,8 @@ final readonly class ValhallaRoadDescriber implements RoadDescriber
         // a moment. What it turned away is asked for once more, a second
         // later and fewer at a time, before a part is left out.
         $again = array_intersect_key($requests, array_filter($failures, $this->passing(...)));
+        // Why the second try was refused, when Traceway's own pace refused it: how long it rests is how long to wait.
+        $refused = null;
 
         if ($again !== []) {
             Config::sleep($this->retryPauseMilliseconds * 1_000);
@@ -126,7 +128,8 @@ final readonly class ValhallaRoadDescriber implements RoadDescriber
             // Asked to rest, Traceway does not ask again, and keeps the parts it has.
             try {
                 [$retried, $stillFailing] = $this->send($again, concurrency: 2);
-            } catch (MapServerBusy) {
+            } catch (MapServerBusy $mapServerBusy) {
+                $refused = $mapServerBusy;
                 [$retried, $stillFailing] = [[], []];
             }
 
@@ -169,7 +172,9 @@ final readonly class ValhallaRoadDescriber implements RoadDescriber
             // being down for a moment. Anything else is worth a look.
             $message = 'The router could not describe that line ('.$this->why($failures).').';
 
-            throw array_filter($failures, $this->passing(...)) === $failures ? new MapServerBusy($message) : new RuntimeException($message);
+            throw array_filter($failures, $this->passing(...)) === $failures
+                ? new MapServerBusy($message, previous: $refused, retryAfterSeconds: $refused->retryAfterSeconds ?? MapServerBusy::RETRY_SECONDS)
+                : new RuntimeException($message);
         }
 
         $streetLights = $readLights ? $this->streetLights($streetLightTally) : null;

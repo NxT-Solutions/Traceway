@@ -79,6 +79,44 @@ it('stops every request while it rests, for two minutes', function (): void {
     new CachedMapServerPace($repository, perMinute: 0)->admit(1);
 });
 
+it('says how much of the rest is left', function (): void {
+    $repository = new Repository(new ArrayStore);
+    new CachedMapServerPace($repository)->rest();
+    Date::setTestNow('2026-10-29 10:20:45');
+
+    try {
+        new CachedMapServerPace($repository)->admit(1);
+        test()->fail('Traceway asked while it rests.');
+    } catch (MapServerBusy $mapServerBusy) {
+        expect($mapServerBusy->retryAfterSeconds)->toBe(75);
+    }
+});
+
+it('waits a whole rest after one that kept no end', function (): void {
+    $repository = new Repository(new ArrayStore);
+    $repository->put('map-server:valhalla:resting', value: true, ttl: 120);
+
+    try {
+        new CachedMapServerPace($repository)->admit(1);
+        test()->fail('Traceway asked while it rests.');
+    } catch (MapServerBusy $mapServerBusy) {
+        expect($mapServerBusy->retryAfterSeconds)->toBe(CachedMapServerPace::REST_SECONDS);
+    }
+});
+
+it('says how long until the share has room', function (): void {
+    $cachedMapServerPace = new CachedMapServerPace(new Repository(new ArrayStore), perMinute: 10);
+    $cachedMapServerPace->admit(10);
+
+    // Twelve more would wait 72 s for room, 8 s of which a request may wait: room comes in 64 s.
+    try {
+        $cachedMapServerPace->admit(12);
+        test()->fail('The share let too many through.');
+    } catch (MapServerBusy $mapServerBusy) {
+        expect($mapServerBusy->retryAfterSeconds)->toBe(64);
+    }
+});
+
 it('sets no limit, and takes no rest, for a map server Traceway runs itself', function (): void {
     $cachedMapServerPace = new CachedMapServerPace(new Repository(new ArrayStore), perMinute: 0);
 
