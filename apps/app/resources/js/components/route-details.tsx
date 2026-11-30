@@ -7,6 +7,7 @@ import {
     CornerUpLeft,
     CornerUpRight,
     Droplet,
+    Lightbulb,
     type LucideIcon,
     RotateCw,
     Toilet,
@@ -24,6 +25,7 @@ import {
     type StopKind,
     stopColours,
     stopLabels,
+    streetLightsLine,
     surfaceColours,
     surfaceLabels,
     type Turn,
@@ -287,6 +289,48 @@ export function SurfaceBar({ details }: { details: RouteDetails }) {
                     </li>
                 ))}
             </ul>
+        </div>
+    );
+}
+
+/**
+ * On foot, how much of the route has street lights on the map, rounded down,
+ * with a note that not every street light is on the map. Nothing for a ride or
+ * an older route, unless Lit streets first was chosen and nothing came back.
+ */
+export function StreetLightsLine({
+    details,
+    totalMetres,
+    litChosen = false,
+}: {
+    details: RouteDetails;
+    /** The route's or the leg's length, as the big figure shows it. */
+    totalMetres: number;
+    /** Lit streets first was chosen for a route on foot. */
+    litChosen?: boolean;
+}) {
+    const line = streetLightsLine(details, totalMetres, litChosen);
+
+    if (line === null) {
+        return null;
+    }
+
+    const text =
+        line.kind === 'at_least'
+            ? `Street lights: at least ${line.lit} km of ${line.total} km.`
+            : line.kind === 'none'
+              ? 'Street lights: none on the map.'
+              : 'Street lights could not be checked for this route.';
+
+    return (
+        <div className="tw-details-lights">
+            <p>
+                <Lightbulb size={16} aria-hidden="true" />
+                {text}
+            </p>
+            {line.kind === 'unchecked' ? null : (
+                <p className="note">Not every street light is on the map.</p>
+            )}
         </div>
     );
 }

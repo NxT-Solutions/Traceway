@@ -6,6 +6,7 @@ namespace App\Http\Requests;
 
 use App\Domain\Routing\ElevationBias;
 use App\Domain\Routing\LengthBias;
+use App\Domain\Routing\Roads;
 use App\Domain\Routing\RouteQuery;
 use App\Domain\Routing\Shape;
 use App\Domain\Routing\Sport;
@@ -30,7 +31,7 @@ use OpenApi\Attributes\RequestBody;
             new Property(property: 'latitude', type: 'number', maximum: 90, minimum: -90),
             new Property(property: 'longitude', type: 'number', maximum: 180, minimum: -180),
             new Property(property: 'shape', type: 'string', enum: ['loop', 'point_to_point', 'out_and_back']),
-            new Property(property: 'roads', type: 'string', enum: ['quiet', 'any']),
+            new Property(property: 'roads', description: 'lit: on foot, streets with street lights on the map first; a bike treats it as quiet', type: 'string', enum: ['quiet', 'any', 'lit']),
             new Property(property: 'turn', description: 'Degrees to turn the directions the loops are tried in, so a shuffle finds other loops. Defaults to 0.', type: 'integer', maximum: 359, minimum: 0),
             new Property(property: 'length_bias', description: 'Whether the length is a target (closest), a most (at_most), or a least (at_least). Defaults to closest.', type: 'string', enum: ['closest', 'at_most', 'at_least']),
         ],
@@ -57,7 +58,7 @@ class PreviewRouteRequest extends FormRequest
             'latitude' => ['required', 'numeric', 'between:-90,90'],
             'longitude' => ['required', 'numeric', 'between:-180,180'],
             'shape' => ['sometimes', Rule::enum(Shape::class)],
-            'roads' => ['sometimes', Rule::in(['quiet', 'any'])],
+            'roads' => ['sometimes', Rule::enum(Roads::class)],
             'length_bias' => ['sometimes', Rule::enum(LengthBias::class)],
             'turn' => ['sometimes', 'integer', 'between:0,359'],
             'via_latitude' => ['nullable', 'numeric', 'between:-90,90', 'required_with:via_longitude'],
@@ -71,9 +72,11 @@ class PreviewRouteRequest extends FormRequest
         $validated = $this->validated();
         $viaLatitude = $validated['via_latitude'] ?? null;
         $viaLongitude = $validated['via_longitude'] ?? null;
+        $sport = Sport::from($validated['sport']);
+        $roads = Roads::from($validated['roads'] ?? 'any')->for($sport, config()->boolean('services.valhalla.street_lights', default: true));
 
         return new RouteQuery(
-            sport: Sport::from($validated['sport']),
+            sport: $sport,
             shape: isset($validated['shape']) ? Shape::from($validated['shape']) : Shape::Loop,
             distanceMetres: $validated['distance_metres'],
             surface: Surface::from($validated['surface']),
@@ -82,9 +85,10 @@ class PreviewRouteRequest extends FormRequest
             startLongitude: (float) $validated['longitude'],
             viaLatitude: $viaLatitude === null ? null : (float) $viaLatitude,
             viaLongitude: $viaLongitude === null ? null : (float) $viaLongitude,
-            preferQuiet: ($validated['roads'] ?? 'any') === 'quiet',
+            preferQuiet: $roads->preferQuiet(),
             lengthBias: LengthBias::tryFrom($validated['length_bias'] ?? '') ?? LengthBias::Closest,
             turnDegrees: (int) ($validated['turn'] ?? 0),
+            preferLit: $roads->preferLit(),
         );
     }
 }

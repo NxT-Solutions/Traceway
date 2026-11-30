@@ -10,6 +10,8 @@ import { InertiaPage, sharedProps } from '../../support/inertia-page';
 import { catchDownloads } from '../../support/planner-downloads';
 import {
     avoidedRoads,
+    detailsAlong,
+    movingSeconds,
     type PlannerDraftOptions,
     plannerDraft,
     plannerDraftDefaults,
@@ -33,6 +35,7 @@ type DashboardProps = {
     showTour: boolean;
     avoided: AvoidedRoad[];
     near: string | null;
+    litStreets: boolean;
 };
 
 type PlannerArgs = PlannerDraftOptions & {
@@ -110,6 +113,7 @@ function Planner({
                 showTour,
                 avoided: avoided ? avoidedRoads : [],
                 near: near === '' ? null : near,
+                litStreets: true,
             }}
             shared={{ ...sharedProps(), routeServices }}
         />
@@ -156,13 +160,18 @@ const meta = {
             options: ['neutral', 'minimize', 'maximize'],
         },
         shape: { control: 'inline-radio', options: ['loop', 'out_and_back'] },
-        roads: { control: 'inline-radio', options: ['quiet', 'any'] },
+        roads: { control: 'inline-radio', options: ['quiet', 'any', 'lit'] },
         mapStyle: {
             name: 'map style',
             control: 'select',
             options: ['auto', 'streets', 'light', 'dark'],
         },
         name: { control: 'text' },
+        nameFrom: {
+            name: 'name from',
+            control: 'inline-radio',
+            options: ['rider', 'file'],
+        },
         loops: { control: { type: 'range', min: 0, max: 3, step: 1 } },
         routeIndex: {
             name: 'chosen loop',
@@ -369,12 +378,671 @@ export const WithRoute: Story = {
                 0,
             );
         });
+
+        await step(
+            'The time and the street lights come with the climb',
+            async () => {
+                const daylight = within(
+                    await panel.findByRole(
+                        'region',
+                        { name: 'Daylight' },
+                        answer,
+                    ),
+                );
+                await expect(
+                    await daylight.findByText(
+                        /^About .* at an easy pace, plus stops\.$/,
+                        {},
+                        answer,
+                    ),
+                ).toBeVisible();
+                // 10:00 in Brussels: a run of about 1 h 20 min has time to spare.
+                await expect(
+                    daylight.getByText(
+                        /^Start by \d\d:\d\d to be back before sunset at \d\d:\d\d\.$/,
+                    ),
+                ).toBeVisible();
+                await expect(
+                    panel.getByText(
+                        /^Street lights: at least \d+\.\d km of \d+\.\d km\.$/,
+                    ),
+                ).toBeVisible();
+            },
+        );
     },
 };
 
 /** The same loops in Ink, with the dark map. */
 export const WithRouteInInk: Story = {
     globals: { appearance: 'dark' },
+};
+
+/** Draw again, once its busy look has eased: the accessibility check then reads its colours at rest. */
+async function drawnAgain(panel: ReturnType<typeof within>): Promise<void> {
+    const drawAgain = await panel.findByRole(
+        'button',
+        { name: 'Draw again' },
+        answer,
+    );
+    await waitFor(() => expect(drawAgain).toBeEnabled(), answer);
+    await waitFor(
+        () => expect(getComputedStyle(drawAgain).opacity).toBe('1'),
+        answer,
+    );
+}
+
+/**
+ * On a run, Roads offers a third choice, Lit streets first, which says what it costs: fewer park paths, and a route
+ * that can be longer. Picking it draws the loops again with it.
+ */
+export const PickLitStreets: Story = {
+    play: async ({ canvasElement, step }) => {
+        const panel = within(await panelOf(canvasElement));
+        const row = panel.getByRole('button', { name: /^Roads/ });
+
+        await step('Roads on a run has three choices', async () => {
+            await userEvent.click(row);
+            const sheet = within(
+                await screen.findByRole('dialog', { name: 'Roads' }),
+            );
+            await expect(sheet.getAllByRole('radio')).toHaveLength(3);
+            await expect(
+                sheet.getByRole('radio', { name: /^Quiet first/ }),
+            ).toHaveTextContent(
+                'Walkways first, and streets where walkers have right of way.',
+            );
+            await expect(
+                sheet.getByRole('radio', { name: /^Lit streets first/ }),
+            ).toHaveTextContent(
+                'Streets with street lights on the map first, for after dark. Fewer park paths, and the route can be longer.',
+            );
+        });
+
+        await step('Pick Lit streets first', async () => {
+            const before = server.sent('POST', '/routes/preview').length;
+            await userEvent.click(
+                within(screen.getByRole('dialog', { name: 'Roads' })).getByRole(
+                    'radio',
+                    { name: /^Lit streets first/ },
+                ),
+            );
+            await expect(row).toHaveTextContent('Lit streets first');
+            await waitFor(
+                () =>
+                    expect(server.sent('POST', '/routes/preview')).toHaveLength(
+                        before + 1,
+                    ),
+                answer,
+            );
+            await expect(
+                server.sent('POST', '/routes/preview').at(-1)?.body,
+            ).toMatchObject({ sport: 'run', roads: 'lit' });
+            await drawnAgain(panel);
+        });
+    },
+};
+
+/**
+ * Lit streets first is for runs, walks, and hikes. A ride kept with it in the draft opens on Quiet first, its Roads
+ * has two choices, and a run with it that turns into a ride is drawn on Quiet first.
+ */
+export const NoLitStreetsOnABike: Story = {
+    args: { sport: 'road', surface: 'paved', roads: 'lit' },
+    play: async ({ canvasElement, step }) => {
+        const panel = within(await panelOf(canvasElement));
+        const row = panel.getByRole('button', { name: /^Roads/ });
+        const pickSport = async (name: RegExp) => {
+            await userEvent.click(
+                panel.getByRole('button', { name: /^Sport/ }),
+            );
+            const sheet = within(
+                await screen.findByRole('dialog', { name: 'Choose a sport' }),
+            );
+            await userEvent.click(sheet.getByRole('button', { name }));
+        };
+        const nextPreview = async (before: number) => {
+            await waitFor(
+                () =>
+                    expect(server.sent('POST', '/routes/preview')).toHaveLength(
+                        before + 1,
+                    ),
+                answer,
+            );
+
+            return server.sent('POST', '/routes/preview').at(-1)?.body;
+        };
+
+        await step(
+            'A ride opens on Quiet first, with two choices',
+            async () => {
+                await expect(row).toHaveTextContent('Quiet first');
+                await userEvent.click(row);
+                const sheet = within(
+                    await screen.findByRole('dialog', { name: 'Roads' }),
+                );
+                await expect(
+                    sheet
+                        .getAllByRole('radio')
+                        .map((radio) => radio.querySelector('b')?.textContent),
+                ).toEqual(['Quiet first', 'Any road']);
+                await userEvent.keyboard('{Escape}');
+                await waitFor(() =>
+                    expect(
+                        screen.queryByRole('dialog', { name: 'Roads' }),
+                    ).toBeNull(),
+                );
+            },
+        );
+
+        await step('A run takes Lit streets first', async () => {
+            let before = server.sent('POST', '/routes/preview').length;
+            await pickSport(/^Run/);
+            await nextPreview(before);
+            await drawnAgain(panel);
+            before = server.sent('POST', '/routes/preview').length;
+            await userEvent.click(row);
+            await userEvent.click(
+                within(
+                    await screen.findByRole('dialog', { name: 'Roads' }),
+                ).getByRole('radio', { name: /^Lit streets first/ }),
+            );
+            await expect(await nextPreview(before)).toMatchObject({
+                sport: 'run',
+                roads: 'lit',
+            });
+            await drawnAgain(panel);
+        });
+
+        await step('Back on the bike, it is Quiet first again', async () => {
+            const before = server.sent('POST', '/routes/preview').length;
+            await pickSport(/^Road/);
+            await expect(await nextPreview(before)).toMatchObject({
+                sport: 'road',
+                roads: 'quiet',
+            });
+            await expect(row).toHaveTextContent('Quiet first');
+            await drawnAgain(panel);
+        });
+    },
+};
+
+/** A multisport leg on foot keeps two choices under Roads: Lit streets first is for one sport at a time. */
+export const NoLitStreetsInMultisport: Story = {
+    args: { loops: 0 },
+    play: async ({ canvasElement }) => {
+        const panel = within(await panelOf(canvasElement));
+
+        await userEvent.click(panel.getByRole('tab', { name: 'Multisport' }));
+        await userEvent.click(
+            await panel.findByRole('button', { name: /^Run.*Edit this leg$/ }),
+        );
+        const leg = within(panel.getByRole('region', { name: 'Leg 2' }));
+        await userEvent.click(leg.getByRole('button', { name: /^Roads/ }));
+        const sheet = within(
+            await screen.findByRole('dialog', { name: 'Roads' }),
+        );
+        await expect(
+            sheet
+                .getAllByRole('radio')
+                .map((radio) => radio.querySelector('b')?.textContent),
+        ).toEqual(['Quiet first', 'Any road']);
+        await expect(
+            sheet.getByRole('radio', { name: /^Quiet first/ }),
+        ).toHaveTextContent('Walkways first');
+        await userEvent.keyboard('{Escape}');
+        await waitFor(() =>
+            expect(screen.queryByRole('dialog', { name: 'Roads' })).toBeNull(),
+        );
+    },
+};
+
+/**
+ * Late on a November afternoon (16:15 in Brussels), a run of about 1 h 20 min ends after dark. Under the daylight
+ * line, a nudge offers Lit streets first, and its button draws the loops again with it. The button goes with the
+ * nudge, so focus stays on the daylight block.
+ */
+export const UseLitStreetsFromTheNudge: Story = {
+    parameters: {
+        clock: { now: '2026-11-29T15:15:00Z', timeZone: 'Europe/Brussels' },
+    },
+    play: async ({ canvasElement, step }) => {
+        const panel = within(await panelOf(canvasElement));
+        const region = await panel.findByRole(
+            'region',
+            { name: 'Daylight' },
+            answer,
+        );
+        const daylight = within(region);
+        let detailsBefore = 0;
+
+        await step('The run ends after dark', async () => {
+            await expect(
+                await daylight.findByText(
+                    /^Sunset is at \d\d:\d\d\. Start now and you are back about \d\d:\d\d, after dark\.$/,
+                    {},
+                    answer,
+                ),
+            ).toBeVisible();
+            await expect(
+                daylight.getByText(
+                    'Out after dark? Lit streets first keeps to streets with street lights on the map.',
+                ),
+            ).toBeVisible();
+        });
+
+        await step('Use lit streets first draws again with it', async () => {
+            const before = server.sent('POST', '/routes/preview').length;
+            detailsBefore = server.sent('POST', '/routes/details').length;
+            await userEvent.click(
+                daylight.getByRole('button', { name: 'Use lit streets first' }),
+            );
+            await expect(region).toHaveFocus();
+            await waitFor(
+                () =>
+                    expect(server.sent('POST', '/routes/preview')).toHaveLength(
+                        before + 1,
+                    ),
+                answer,
+            );
+            await expect(
+                server.sent('POST', '/routes/preview').at(-1)?.body,
+            ).toMatchObject({ sport: 'run', roads: 'lit' });
+            await expect(
+                daylight.queryByRole('button', {
+                    name: 'Use lit streets first',
+                }),
+            ).toBeNull();
+            await expect(
+                panel.getByRole('button', { name: /^Roads/ }),
+            ).toHaveTextContent('Lit streets first');
+        });
+
+        await step('The new loop shows its street lights', async () => {
+            // The old loop's line goes once the new loop is drawn and its climb is asked for.
+            await waitFor(
+                () =>
+                    expect(
+                        server.sent('POST', '/routes/details').length,
+                    ).toBeGreaterThan(detailsBefore),
+                answer,
+            );
+            await expect(
+                server.sent('POST', '/routes/details').at(-1)?.body,
+            ).toMatchObject({ sport: 'run' });
+            await expect(
+                await panel.findByText(/^Street lights: at least/, {}, answer),
+            ).toBeVisible();
+            await drawnAgain(panel);
+            await expect(region).toHaveFocus();
+        });
+    },
+};
+
+/** Lets the climb of the story that runs now come back, so a play function sees the planner before and after. */
+let answerTheClimb: () => void = () => {};
+
+/**
+ * The time at an easy pace comes with the climb. Until the details answer, the daylight line gives the sun alone,
+ * never a time for the line before.
+ */
+export const DaylightWaitsForTheClimb: Story = {
+    beforeEach: ({ msw }) => {
+        const climb = new Promise<void>((resolve) => {
+            answerTheClimb = resolve;
+        });
+        msw.use(
+            http.post('/routes/details', async ({ request }) => {
+                const body = (await request.json()) as {
+                    sport: string;
+                    coordinates: Coordinate[];
+                };
+                await climb;
+
+                return HttpResponse.json({
+                    ...detailsAlong(body.coordinates, body.sport),
+                    moving_seconds: movingSeconds,
+                });
+            }),
+        );
+
+        return () => answerTheClimb();
+    },
+    play: async ({ canvasElement, step }) => {
+        const panel = within(await panelOf(canvasElement));
+        const daylight = await panel.findByRole(
+            'region',
+            { name: 'Daylight' },
+            answer,
+        );
+
+        await step('While the climb loads, only the sun', async () => {
+            await panel.findByRole(
+                'status',
+                { name: 'Reading the climb and the turns' },
+                answer,
+            );
+            await expect(daylight).toHaveTextContent(
+                /^Sunset is at \d\d:\d\d\.$/,
+            );
+            await expect(daylight).not.toHaveTextContent(/easy pace/);
+        });
+
+        await step('The time comes with the climb', async () => {
+            answerTheClimb();
+            await expect(
+                await within(daylight).findByText(
+                    /^About .* at an easy pace, plus stops\.$/,
+                    {},
+                    answer,
+                ),
+            ).toBeVisible();
+        });
+    },
+};
+
+/** The map server did not give the climb: there is no time, and the daylight line says so beside the sun. */
+export const DetailsFail: Story = {
+    beforeEach: ({ msw }) => {
+        msw.use(
+            http.post('/routes/details', () =>
+                HttpResponse.json(
+                    { message: 'The map server did not answer.' },
+                    { status: 502 },
+                ),
+            ),
+        );
+    },
+    play: async ({ canvasElement }) => {
+        const panel = within(await panelOf(canvasElement));
+        const daylight = within(
+            await panel.findByRole('region', { name: 'Daylight' }, answer),
+        );
+
+        await expect(
+            await daylight.findByText(
+                'The climb did not load, so there is no time for this route.',
+                {},
+                answer,
+            ),
+        ).toBeVisible();
+        await expect(
+            daylight.getByText(/^Sunset is at \d\d:\d\d\.$/),
+        ).toBeVisible();
+        await expect(daylight.queryByText(/^Start by/)).toBeNull();
+    },
+};
+
+/** Lets the loops of the story that runs now be drawn, so a play function sees the planner while they are asked for. */
+let drawTheLoops: () => void = () => {};
+
+/** Watches a part of the page for a text from now on, so a step can say it never showed, not only that it is gone. */
+function watchFor(
+    element: HTMLElement,
+    text: string,
+): { seen: () => boolean; stop: () => void } {
+    let seen = element.textContent?.includes(text) ?? false;
+    const observer = new MutationObserver(() => {
+        seen ||= element.textContent?.includes(text) ?? false;
+    });
+    observer.observe(element, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+    });
+
+    return { seen: () => seen, stop: () => observer.disconnect() };
+}
+
+/**
+ * The time belongs to the climb of the line shown. A new sport asks for the climb of the same line again, and a trip
+ * to Multisport and back shows the same line again. While the climb is asked for, the daylight line gives the sun
+ * alone: it never says the climb did not load.
+ */
+export const TimeWaitsWhenTheClimbIsAskedAgain: Story = {
+    beforeEach: ({ msw }) => {
+        const loops = new Promise<void>((resolve) => {
+            drawTheLoops = resolve;
+        });
+        msw.use(
+            // Returns nothing once let go, so the planner's own handler draws the loops.
+            http.post('/routes/preview', async () => {
+                await loops;
+            }),
+        );
+
+        return () => drawTheLoops();
+    },
+    play: async ({ canvasElement, step }) => {
+        const panelElement = await panelOf(canvasElement);
+        const panel = within(panelElement);
+        const failed = 'The climb did not load';
+        const timeLine = /^About .* at an easy pace, plus stops\.$/;
+
+        await step('The run shows its time', async () => {
+            await expect(
+                await panel.findByText(timeLine, {}, answer),
+            ).toBeVisible();
+        });
+
+        await step(
+            'A new sport asks for the climb of the line shown again',
+            async () => {
+                const watch = watchFor(panelElement, failed);
+                const before = server.sent('POST', '/routes/details').length;
+                await userEvent.click(
+                    panel.getByRole('button', { name: /^Sport/ }),
+                );
+                await userEvent.click(
+                    within(
+                        await screen.findByRole('dialog', {
+                            name: 'Choose a sport',
+                        }),
+                    ).getByRole('button', { name: /^Walk/ }),
+                );
+                // The walk's loops wait, so this is the climb of the run's loop, asked for a walk.
+                await waitFor(
+                    () =>
+                        expect(
+                            server.sent('POST', '/routes/details').length,
+                        ).toBeGreaterThan(before),
+                    answer,
+                );
+                await expect(
+                    server.sent('POST', '/routes/details').at(-1)?.body,
+                ).toMatchObject({ sport: 'walk' });
+                await expect(
+                    await panel.findByText(timeLine, {}, answer),
+                ).toBeVisible();
+                drawTheLoops();
+                await drawnAgain(panel);
+                await expect(
+                    await panel.findByText(timeLine, {}, answer),
+                ).toBeVisible();
+                watch.stop();
+                await expect(watch.seen()).toBe(false);
+            },
+        );
+
+        await step('Multisport and back shows the same line', async () => {
+            const watch = watchFor(panelElement, failed);
+            await userEvent.click(
+                panel.getByRole('tab', { name: 'Multisport' }),
+            );
+            await userEvent.click(panel.getByRole('tab', { name: 'Generate' }));
+            await expect(
+                await panel.findByText(timeLine, {}, answer),
+            ).toBeVisible();
+            watch.stop();
+            await expect(watch.seen()).toBe(false);
+        });
+    },
+};
+
+/** A GPX file of a walk out of Westerlo, one way. */
+const fridayWalk = `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Storybook">
+  <trk><name>Friday walk</name><trkseg>
+    <trkpt lat="51.0890" lon="4.9165"></trkpt>
+    <trkpt lat="51.0925" lon="4.9260"></trkpt>
+    <trkpt lat="51.0950" lon="4.9380"></trkpt>
+  </trkseg></trk>
+</gpx>`;
+
+/**
+ * Late on a November afternoon, the drawn run ends after dark and gets the nudge. A GPX file opened as it is gets
+ * none: Lit streets first would swap the file's line for new loops from the pin.
+ */
+export const NoNudgeForAnOpenedFile: Story = {
+    parameters: {
+        clock: { now: '2026-11-29T15:15:00Z', timeZone: 'Europe/Brussels' },
+    },
+    play: async ({ canvasElement, step }) => {
+        const panel = within(await panelOf(canvasElement));
+        const nudge = { name: 'Use lit streets first' };
+
+        await step('The drawn run gets the nudge', async () => {
+            await expect(
+                await panel.findByRole('button', nudge, answer),
+            ).toBeVisible();
+        });
+
+        await step('Open a file and keep it as it is', async () => {
+            const input =
+                canvasElement.querySelector<HTMLInputElement>(
+                    'input[type="file"]',
+                );
+            await expect(input).not.toBeNull();
+            await userEvent.upload(
+                input as HTMLInputElement,
+                new File([fridayWalk], 'friday-walk.gpx', {
+                    type: 'application/gpx+xml',
+                }),
+            );
+            await userEvent.click(
+                within(
+                    await screen.findByRole(
+                        'dialog',
+                        { name: 'Friday walk' },
+                        answer,
+                    ),
+                ).getByRole('radio', { name: /^Keep it as it is/ }),
+            );
+            await expect(
+                await panel.findByText('The file as it is.', {}, answer),
+            ).toBeVisible();
+        });
+
+        await step('The file ends after dark, with no nudge', async () => {
+            const daylight = within(
+                panel.getByRole('region', { name: 'Daylight' }),
+            );
+            await expect(
+                await daylight.findByText(
+                    /^Sunset is at \d\d:\d\d\. Start now and you are there about \d\d:\d\d, after dark\.$/,
+                    {},
+                    answer,
+                ),
+            ).toBeVisible();
+            await expect(panel.queryByRole('button', nudge)).toBeNull();
+        });
+    },
+};
+
+/**
+ * A draft kept before a file's line was marked as one, still on a GPX file opened as it is: its name still comes
+ * from the file. Late on a November afternoon the walk ends after dark, and gets no nudge either, so Lit streets
+ * first cannot swap the file's line for new loops.
+ */
+export const NoNudgeForAFileInAnOlderDraft: Story = {
+    args: { sport: 'walk', name: 'Friday walk', nameFrom: 'file', loops: 1 },
+    parameters: {
+        clock: { now: '2026-11-29T15:15:00Z', timeZone: 'Europe/Brussels' },
+    },
+    play: async ({ canvasElement }) => {
+        const panel = within(await panelOf(canvasElement));
+        const daylight = within(
+            await panel.findByRole('region', { name: 'Daylight' }, answer),
+        );
+
+        await expect(
+            await daylight.findByText(
+                /^Sunset is at \d\d:\d\d\. Start now and you are back about \d\d:\d\d, after dark\.$/,
+                {},
+                answer,
+            ),
+        ).toBeVisible();
+        await expect(
+            panel.queryByRole('button', { name: 'Use lit streets first' }),
+        ).toBeNull();
+    },
+};
+
+/**
+ * Build with Follow roads between points off draws straight lines, which Lit streets first does not change, so a
+ * line drawn so gets no nudge. Drawn along the roads, it does.
+ */
+export const NoNudgeForStraightLines: Story = {
+    parameters: {
+        clock: { now: '2026-11-29T15:15:00Z', timeZone: 'Europe/Brussels' },
+    },
+    play: async ({ canvasElement, step }) => {
+        const panel = within(await panelOf(canvasElement));
+        const follow = () =>
+            panel.getByRole('switch', { name: 'Follow roads between points' });
+        const afterDark =
+            /^Sunset is at \d\d:\d\d\. Start now and you are (back|there) about \d\d:\d\d, after dark\.$/;
+        const nudge = { name: 'Use lit streets first' };
+
+        await step('Two points, drawn as straight lines', async () => {
+            await userEvent.click(panel.getByRole('tab', { name: 'Build' }));
+            await userEvent.click(follow());
+            await expect(follow()).toHaveAttribute('aria-checked', 'false');
+            await addPoint(canvasElement, 'Tongerlo', /^Tongerlo Westerlo/);
+            await addPoint(canvasElement, 'Herselt');
+            await userEvent.click(
+                panel.getByRole('button', { name: /^Draw (route|again)$/ }),
+            );
+            await waitFor(
+                () =>
+                    expect(server.sent('POST', '/routes/build')).toHaveLength(
+                        1,
+                    ),
+                answer,
+            );
+            await expect(
+                server.sent('POST', '/routes/build')[0]?.body,
+            ).toMatchObject({ follow: false });
+            await drawnAgain(panel);
+        });
+
+        await step('It ends after dark, with no nudge', async () => {
+            const daylight = within(
+                panel.getByRole('region', { name: 'Daylight' }),
+            );
+            await expect(
+                await daylight.findByText(afterDark, {}, answer),
+            ).toBeVisible();
+            await expect(panel.queryByRole('button', nudge)).toBeNull();
+        });
+
+        await step('Drawn along the roads, it gets the nudge', async () => {
+            await userEvent.click(follow());
+            await userEvent.click(
+                panel.getByRole('button', { name: 'Draw again' }),
+            );
+            await waitFor(
+                () =>
+                    expect(server.sent('POST', '/routes/build')).toHaveLength(
+                        2,
+                    ),
+                answer,
+            );
+            await expect(
+                await panel.findByRole('button', nudge, answer),
+            ).toBeVisible();
+            await drawnAgain(panel);
+        });
+    },
 };
 
 /**
@@ -1283,6 +1951,17 @@ export const Multisport: Story = {
             );
             await userEvent.click(tab);
             await expect(tab).toHaveAttribute('aria-selected', 'true');
+        });
+
+        await step('The daylight line gives the sun alone', async () => {
+            const daylight = await panel.findByRole(
+                'region',
+                { name: 'Daylight' },
+                answer,
+            );
+            await expect(daylight).toHaveTextContent(
+                /^Sunset is at \d\d:\d\d\.$/,
+            );
         });
     },
 };

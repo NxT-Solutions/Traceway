@@ -12,6 +12,7 @@ final readonly class RouteQuery
      * @param  list<AvoidedStretch>  $avoid  The stretches the rider asked the router to skip.
      * @param  LengthBias  $lengthBias  Whether the length is a target, a most, or a least.
      * @param  int  $turnDegrees  How far round the directions a loop is tried in are turned, so Shuffle finds other loops.
+     * @param  bool  $preferLit  Lit streets first: on foot, ways with street lights on the map cost less.
      */
     public function __construct(
         public Sport $sport,
@@ -27,6 +28,7 @@ final readonly class RouteQuery
         public array $avoid = [],
         public LengthBias $lengthBias = LengthBias::Closest,
         public int $turnDegrees = 0,
+        public bool $preferLit = false,
     ) {
         if ($this->turnDegrees < 0 || $this->turnDegrees > 359) {
             throw new InvalidArgumentException('A turn is 0 to 359 degrees.');
@@ -82,6 +84,28 @@ final readonly class RouteQuery
             avoid: $avoid,
             lengthBias: $this->lengthBias,
             turnDegrees: $this->turnDegrees,
+            preferLit: $this->preferLit,
+        );
+    }
+
+    /**
+     * The same plan, as a line from one point to the next: no via point, no
+     * length to keep and no turn. A built route and each piece of a long one
+     * are asked for this way, and keep the rider's roads.
+     */
+    public function asPointToPoint(): self
+    {
+        return new self(
+            sport: $this->sport,
+            shape: Shape::PointToPoint,
+            distanceMetres: $this->distanceMetres,
+            surface: $this->surface,
+            elevation: $this->elevation,
+            startLatitude: $this->startLatitude,
+            startLongitude: $this->startLongitude,
+            preferQuiet: $this->preferQuiet,
+            avoid: $this->avoid,
+            preferLit: $this->preferLit,
         );
     }
 }

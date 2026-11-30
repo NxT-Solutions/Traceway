@@ -6,6 +6,8 @@ namespace App\Queries\Routes;
 
 use App\Account\RiderId;
 use App\Contracts\Routes\RouteImageStore;
+use App\Domain\Routing\Details\RouteDetails;
+use App\Domain\Routing\MovingTime;
 use App\Domain\Routing\Shape;
 use App\Domain\Routing\Sport;
 use App\Queries\RowReader;
@@ -28,6 +30,9 @@ final readonly class SharedRouteQuery
         $drawnAt = $this->routeImageStore->drawnAt(new RiderId($riderId), $routeId);
         $coordinates = $rowReader->line('coordinates');
         $savedLegs = $rowReader->legs('legs');
+        $routeDetails = $rowReader->details('details');
+        $sport = Sport::tryFrom($rowReader->string('sport'));
+        $distanceMetres = $rowReader->int('distance_metres');
 
         return new SharedRoute(
             name: $rowReader->string('name'),
@@ -35,18 +40,22 @@ final readonly class SharedRouteQuery
             surface: $rowReader->string('surface'),
             elevation: $rowReader->string('elevation'),
             roads: $rowReader->string('roads'),
-            distanceMetres: $rowReader->int('distance_metres'),
+            distanceMetres: $distanceMetres,
             ascentMetres: $rowReader->int('ascent_metres'),
             coordinates: $coordinates,
             gpxUrl: SignedRouteLink::gpx($routeId->value),
             fitUrl: SignedRouteLink::fit($routeId->value),
             layout: $rowReader->optionalString('layout'),
             legs: $this->legs($routeId, $savedLegs),
-            details: $rowReader->details('details')?->toArray(),
+            details: $routeDetails?->toArray(),
             imageUrl: SignedRouteLink::image($routeId->value, $drawnAt),
             imageDrawn: $drawnAt !== null,
             riderId: $riderId,
             shape: $savedLegs === [] ? $this->shape($rowReader, $coordinates) : null,
+            // A single sport, once its heights are known for the whole route. Never stored.
+            movingSeconds: $savedLegs === [] && $sport instanceof Sport && $routeDetails instanceof RouteDetails && $routeDetails->climbCovers($distanceMetres)
+                ? MovingTime::seconds($sport, $distanceMetres, $routeDetails->ascentMetres)
+                : null,
         );
     }
 

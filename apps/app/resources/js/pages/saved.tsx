@@ -11,17 +11,27 @@ import {
     useRef,
     useState,
 } from 'react';
+import { DaylightLine } from '@/components/daylight-line';
 import { MultisportIcon } from '@/components/multisport-icon';
-import { RouteProfile, SurfaceBar } from '@/components/route-details';
+import {
+    RouteProfile,
+    StreetLightsLine,
+    SurfaceBar,
+} from '@/components/route-details';
 import { SendToDevice } from '@/components/send-to-device';
 import { Button } from '@/components/ui/button';
 import { useAppearance } from '@/hooks/use-appearance';
+import { endsAway, isFootSport } from '@/lib/daylight';
 import { themedMapStyle } from '@/lib/maplibre';
 import {
     ensureDirectionArrows,
     resizeDirectionArrows,
 } from '@/lib/route-arrows';
-import { isRouteDetails, type RouteDetails } from '@/lib/route-details';
+import {
+    isRouteDetails,
+    type RouteDetails,
+    readMovingSeconds,
+} from '@/lib/route-details';
 import { keepShareImage, shareImageRoute } from '@/lib/share-image';
 import '../../css/planner.css';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -81,6 +91,7 @@ const hillLabel: Record<string, string> = {
 const roadLabel: Record<string, string> = {
     quiet: 'Quiet roads',
     any: 'Any roads',
+    lit: 'Lit streets',
 };
 
 /**
@@ -1367,10 +1378,24 @@ export default function Saved({ routes }: { routes: SavedRoute[] }) {
                             <button
                                 type="button"
                                 className="grab"
+                                // Over a route's details the handle shows only its bar; a tap goes back to the list.
+                                aria-label={
+                                    sheet === 'detail'
+                                        ? 'Show all routes'
+                                        : undefined
+                                }
                                 onPointerDown={onSheetDown}
                                 onPointerMove={onSheetMove}
                                 onPointerUp={onSheetUp}
                                 onPointerCancel={onSheetUp}
+                                // A tap is handled on pointer up. Enter and Space click with detail 0, and do what a tap does.
+                                onClick={(event) => {
+                                    if (event.detail === 0) {
+                                        setSheet(
+                                            sheet === 'list' ? 'peek' : 'list',
+                                        );
+                                    }
+                                }}
                             >
                                 <i />
                                 {sheet !== 'detail' ? (
@@ -1403,7 +1428,11 @@ export default function Saved({ routes }: { routes: SavedRoute[] }) {
                                 ) : null}
                             </button>
                             {sheet === 'detail' && openedRoute ? (
-                                <div className="detail">
+                                // Keyed, so each route's details open at their top, not where the list was scrolled.
+                                <div
+                                    key={`detail-${openedRoute.id}`}
+                                    className="detail"
+                                >
                                     <button
                                         type="button"
                                         className="back"
@@ -1437,7 +1466,7 @@ export default function Saved({ routes }: { routes: SavedRoute[] }) {
                                     />
                                 </div>
                             ) : sheet === 'list' || draggingSheet ? (
-                                <div className="scroll">
+                                <div key="list" className="scroll">
                                     <RouteFilters
                                         routes={routes}
                                         query={query}
@@ -1606,6 +1635,10 @@ function RouteDetail({
 }) {
     const [sending, setSending] = useState(false);
     const [details, setDetails] = useState<RouteDetails | null>(null);
+    // About how long the route takes at an easy pace, and which route and leg
+    // that answer was for: until it comes, the time waits.
+    const [movingSeconds, setMovingSeconds] = useState<number | null>(null);
+    const [settledKey, setSettledKey] = useState<string | null>(null);
     // A multisport plan shows one land leg's climb at a time, counted from 1.
     const landLegs = route.legs.flatMap((leg, index) =>
         leg.discipline === 'swim' ? [] : [index + 1],
@@ -1618,6 +1651,9 @@ function RouteDetail({
               ? legChoice
               : (landLegs[0] ?? null);
 
+    const detailKey = `${route.id}:${leg}`;
+    const settled = settledKey === detailKey;
+
     useEffect(() => {
         setDetails(null);
 
@@ -1626,6 +1662,7 @@ function RouteDetail({
         }
 
         const controller = new AbortController();
+        const key = `${route.id}:${leg}`;
 
         fetch(
             `/routes/saved/${route.id}/details${leg === null ? '' : `?leg=${leg}`}`,
@@ -1643,11 +1680,22 @@ function RouteDetail({
                         ? body.details
                         : null;
                 setDetails(isRouteDetails(found) ? found : null);
+                setMovingSeconds(readMovingSeconds(body));
+                setSettledKey(key);
             })
-            .catch(() => {});
+            .catch(() => {
+                if (!controller.signal.aborted) {
+                    setMovingSeconds(null);
+                    setSettledKey(key);
+                }
+            });
 
         return () => controller.abort();
     }, [route.id, route.legs.length, leg]);
+
+    // The sun where a route ends, or at a multisport plan's start.
+    const daylightAt =
+        route.legs.length > 0 ? route.coordinates[0] : route.coordinates.at(-1);
 
     const courseLegs = route.legs.flatMap((leg, index) =>
         leg.fit_url === null
@@ -1731,6 +1779,22 @@ function RouteDetail({
                     </p>
                 ) : null}
             </div>
+            {daylightAt === undefined ? null : (
+                <DaylightLine
+                    at={daylightAt}
+                    movingSeconds={settled ? movingSeconds : null}
+                    time={
+                        settled
+                            ? movingSeconds !== null
+                                ? 'ready'
+                                : 'failed'
+                            : 'loading'
+                    }
+                    endsAway={endsAway(route.coordinates)}
+                    onFoot={isFootSport(route.sport)}
+                    sunOnly={route.legs.length > 0}
+                />
+            )}
             {landLegs.length > 1 ? (
                 <div
                     className="tw-details-legs"
@@ -1754,6 +1818,20 @@ function RouteDetail({
                 <div className="tw-details">
                     <RouteProfile details={details} />
                     <SurfaceBar details={details} />
+                    <StreetLightsLine
+                        details={details}
+                        totalMetres={
+                            leg === null
+                                ? route.distance_metres
+                                : (route.legs[leg - 1]?.distance_metres ??
+                                  route.distance_metres)
+                        }
+                        litChosen={
+                            route.legs.length === 0 &&
+                            route.roads === 'lit' &&
+                            isFootSport(route.sport)
+                        }
+                    />
                 </div>
             )}
             <div className="quiet">

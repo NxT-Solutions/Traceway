@@ -5,10 +5,12 @@ declare(strict_types=1);
 use App\Domain\Routing\Details\ProfilePoint;
 use App\Domain\Routing\Details\RoadDescription;
 use App\Domain\Routing\Details\RoadSurface;
+use App\Domain\Routing\Details\StreetLights;
 use App\Domain\Routing\Details\SurfaceShare;
 use App\Domain\Routing\Details\Turn;
 use App\Domain\Routing\MapServerBusy;
 use App\Domain\Routing\Sport;
+use App\Domain\Routing\ValhallaCosting;
 use App\Integrations\Valhalla\Polyline;
 use App\Integrations\Valhalla\Requests\HeightRequest;
 use App\Integrations\Valhalla\Requests\TraceAttributesRequest;
@@ -22,6 +24,7 @@ use Saloon\Exceptions\Request\FatalRequestException;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Http\PendingRequest;
+use Tests\Fakes\RecordingStreetLightProof;
 use Tests\TestCase;
 
 uses(TestCase::class);
@@ -82,13 +85,18 @@ it('reads turns, surfaces, and heights for a line', function (): void {
 
 it('asks for a cycling match on a bike and a walking one on foot', function (): void {
     $costings = [];
+    $surfaceCostings = [];
     $mock = new MockClient([
         TraceRouteRequest::class => function (PendingRequest $pendingRequest) use (&$costings): MockResponse {
             $costings[] = $pendingRequest->body()?->all()['costing'] ?? null;
 
             return traceRouteResponse();
         },
-        TraceAttributesRequest::class => MockResponse::make(['edges' => []], 200),
+        TraceAttributesRequest::class => function (PendingRequest $pendingRequest) use (&$surfaceCostings): MockResponse {
+            $surfaceCostings[] = $pendingRequest->body()?->all()['costing'] ?? null;
+
+            return MockResponse::make(['edges' => []], 200);
+        },
         HeightRequest::class => MockResponse::make(['range_height' => []], 200),
     ]);
     $connector = new ValhallaConnector('https://valhalla.test');
@@ -99,7 +107,240 @@ it('asks for a cycling match on a bike and a walking one on foot', function (): 
     $describer->describe(Sport::Mtb, describedLine());
     $describer->describe(Sport::Hike, describedLine());
 
-    expect($costings)->toBe(['bicycle', 'pedestrian']);
+    expect($costings)->toBe(['bicycle', 'pedestrian'])
+        ->and($surfaceCostings)->toBe(['bicycle', 'pedestrian']);
+});
+
+/**
+ * The bodies sent, by kind of request.
+ *
+ * @param  array<string, list<array<string, mixed>>>  $bodies
+ * @param  Closure(PendingRequest): MockResponse  $surface
+ */
+function recordingLights(array &$bodies, Closure $surface): MockClient
+{
+    $record = function (string $kind, PendingRequest $pendingRequest) use (&$bodies): void {
+        /** @var array<string, mixed> $body */
+        $body = $pendingRequest->body()?->all() ?? [];
+        $bodies[$kind][] = $body;
+    };
+
+    return new MockClient([
+        TraceRouteRequest::class => function (PendingRequest $pendingRequest) use ($record): MockResponse {
+            $record('route', $pendingRequest);
+
+            return traceRouteResponse();
+        },
+        TraceAttributesRequest::class => function (PendingRequest $pendingRequest) use ($record, $surface): MockResponse {
+            $record('surface', $pendingRequest);
+
+            return $surface($pendingRequest);
+        },
+        HeightRequest::class => function (PendingRequest $pendingRequest) use ($record): MockResponse {
+            $record('height', $pendingRequest);
+
+            return MockResponse::make(['range_height' => [[0, 5], [30, 6]]], 200);
+        },
+    ]);
+}
+
+/**
+ * The ways of each piece, told apart by its points: the first piece of
+ * describedLine() has three, and the second two. Times and costs start
+ * again at 0 in each piece. The first piece ends on a way with no end.
+ *
+ * @return Closure(PendingRequest): MockResponse
+ */
+function litPieces(bool $secondAnswers = true, float $unlitFactor = 8.0): Closure
+{
+    return function (PendingRequest $pendingRequest) use ($secondAnswers, $unlitFactor): MockResponse {
+        $shape = $pendingRequest->body()?->all()['encoded_polyline'] ?? '';
+        $first = count(Polyline::decode(is_string($shape) ? $shape : '')) === 3;
+
+        if (! $first && ! $secondAnswers) {
+            return MockResponse::make(['error_code' => 171, 'error' => 'No suitable edges near location'], 400);
+        }
+
+        return MockResponse::make(['edges' => $first
+            ? [
+                ['surface' => 'paved_smooth', 'length' => 0.2, 'end_node' => ['elapsed_time' => 120.0, 'elapsed_cost' => 120.0]],
+                ['surface' => 'gravel', 'length' => 0.05, 'end_node' => ['elapsed_time' => 150.0, 'elapsed_cost' => 120.0 + 30 * $unlitFactor]],
+                ['surface' => 'paved', 'length' => 0.03],
+            ]
+            : [
+                ['surface' => 'paved', 'length' => 0.1, 'end_node' => ['elapsed_time' => 60.0, 'elapsed_cost' => 60.0]],
+                ['surface' => 'dirt', 'length' => 0.04, 'end_node' => ['elapsed_time' => 84.0, 'elapsed_cost' => 84.0]],
+            ]], 200);
+    };
+}
+
+it('reads the street lights on foot from the surface match, with no request of its own', function (): void {
+    $bodies = [];
+    $mock = recordingLights($bodies, litPieces());
+    $connector = new ValhallaConnector('https://valhalla.test');
+    $connector->withMockClient($mock);
+
+    // Each hop is about 140 m, so a 300 m limit gives two pieces.
+    $roadDescription = new ValhallaRoadDescriber($connector, maxPieceMetres: 300)->describe(Sport::Run, describedLine());
+    $surface = $bodies['surface'][0] ?? [];
+    $route = $bodies['route'][0] ?? [];
+
+    expect($roadDescription->streetLights)->toEqual(new StreetLights(340, 390))
+        ->and($roadDescription->streetLightsUnproven)->toBeFalse()
+        ->and($roadDescription->complete)->toBeTrue()
+        ->and(array_map(fn (SurfaceShare $surfaceShare): array => [$surfaceShare->surface, $surfaceShare->metres], $roadDescription->surfaces))
+        ->toBe([[RoadSurface::Paved, 330], [RoadSurface::Gravel, 50], [RoadSurface::Dirt, 40]])
+        ->and($surface['costing'] ?? null)->toBe('pedestrian')
+        ->and($surface['costing_options'] ?? null)->toBe(ValhallaCosting::traceReadingLights(Sport::Run)['costing_options'])
+        ->and($surface['costing_options']['pedestrian'] ?? null)->toHaveKeys(['walking_speed', 'max_hiking_difficulty'])
+        ->and($surface['costing_options']['pedestrian']['use_lit'] ?? null)->toBe(1.0)
+        ->and($surface['filters'] ?? null)->toBe(['attributes' => ['edge.surface', 'edge.length', 'edge.use', 'node.elapsed_time'], 'action' => 'include'])
+        ->and($surface['shape_match'] ?? null)->toBe('map_snap')
+        ->and($route['costing_options'] ?? null)->toBe(ValhallaCosting::trace(Sport::Run)['costing_options'])
+        ->and($route['costing_options']['pedestrian'] ?? [])->not->toHaveKey('use_lit')
+        ->and($bodies['height'][0] ?? [])->not->toHaveKeys(['costing', 'costing_options', 'filters']);
+    $mock->assertSentCount(6);
+});
+
+it('leaves a piece with no surface answer out of the street lights measured', function (): void {
+    $bodies = [];
+    $mock = recordingLights($bodies, litPieces(secondAnswers: false));
+    $connector = new ValhallaConnector('https://valhalla.test');
+    $connector->withMockClient($mock);
+
+    $roadDescription = new ValhallaRoadDescriber($connector, maxPieceMetres: 300, retryPauseMilliseconds: 0)->describe(Sport::Walk, describedLine());
+
+    expect($roadDescription->streetLights)->toEqual(new StreetLights(200, 250))
+        ->and($roadDescription->complete)->toBeFalse();
+    $mock->assertSentCount(6);
+});
+
+it('reads no street lights when no way stepped at 8 times, as on a server that ignores the lit price', function (): void {
+    $bodies = [];
+    $mock = recordingLights($bodies, litPieces(unlitFactor: 1.0));
+    $connector = new ValhallaConnector('https://valhalla.test');
+    $connector->withMockClient($mock);
+
+    $roadDescription = new ValhallaRoadDescriber($connector, maxPieceMetres: 300)->describe(Sport::Hike, describedLine());
+
+    expect($roadDescription->streetLights)->toBeNull()
+        ->and($roadDescription->complete)->toBeTrue();
+});
+
+it('reads a walk lit everywhere on the proof another line gave the server', function (): void {
+    $bodies = [];
+    $mock = recordingLights($bodies, litPieces(unlitFactor: 1.0));
+    $connector = new ValhallaConnector('https://valhalla.test');
+    $connector->withMockClient($mock);
+
+    $recordingStreetLightProof = new RecordingStreetLightProof(warm: true);
+
+    $roadDescription = new ValhallaRoadDescriber($connector, maxPieceMetres: 300, streetLightProof: $recordingStreetLightProof)->describe(Sport::Run, describedLine());
+
+    expect($roadDescription->streetLights)->toEqual(new StreetLights(390, 390))
+        ->and($roadDescription->streetLightsUnproven)->toBeFalse()
+        ->and($recordingStreetLightProof->asked)->toBe(1)
+        ->and($recordingStreetLightProof->remembered)->toBe(0);
+});
+
+it('reads no street lights on a walk lit everywhere while the server has not proved the lit price, and says it waits on the proof', function (): void {
+    $bodies = [];
+    $mock = recordingLights($bodies, litPieces(unlitFactor: 1.0));
+    $connector = new ValhallaConnector('https://valhalla.test');
+    $connector->withMockClient($mock);
+
+    $recordingStreetLightProof = new RecordingStreetLightProof(warm: false);
+
+    $roadDescription = new ValhallaRoadDescriber($connector, maxPieceMetres: 300, streetLightProof: $recordingStreetLightProof)->describe(Sport::Walk, describedLine());
+
+    expect($roadDescription->streetLights)->toBeNull()
+        ->and($roadDescription->streetLightsUnproven)->toBeTrue()
+        ->and($roadDescription->complete)->toBeTrue()
+        ->and($recordingStreetLightProof->asked)->toBe(1)
+        ->and($recordingStreetLightProof->remembered)->toBe(0);
+});
+
+it('keeps the proof once when a line proves the lit price on its own, without asking for it', function (): void {
+    $bodies = [];
+    $mock = recordingLights($bodies, litPieces());
+    $connector = new ValhallaConnector('https://valhalla.test');
+    $connector->withMockClient($mock);
+
+    $recordingStreetLightProof = new RecordingStreetLightProof(warm: false);
+
+    // Two pieces, and only the first has ways at 8 times: one proof for the line.
+    $roadDescription = new ValhallaRoadDescriber($connector, maxPieceMetres: 300, streetLightProof: $recordingStreetLightProof)->describe(Sport::Hike, describedLine());
+
+    expect($roadDescription->streetLights)->toEqual(new StreetLights(340, 390))
+        ->and($recordingStreetLightProof->remembered)->toBe(1)
+        ->and($recordingStreetLightProof->asked)->toBe(0);
+});
+
+it('leaves the proof alone on a ride, and on foot with street lights switched off', function (Sport $sport, bool $streetLights): void {
+    $bodies = [];
+    $mock = recordingLights($bodies, litPieces());
+    $connector = new ValhallaConnector('https://valhalla.test');
+    $connector->withMockClient($mock);
+
+    $recordingStreetLightProof = new RecordingStreetLightProof(warm: true);
+
+    // The ways step at 8 times, which on foot with lights on would keep the proof.
+    $roadDescription = new ValhallaRoadDescriber($connector, maxPieceMetres: 300, streetLights: $streetLights, streetLightProof: $recordingStreetLightProof)->describe($sport, describedLine());
+
+    expect($roadDescription->streetLights)->toBeNull()
+        ->and($roadDescription->streetLightsUnproven)->toBeFalse()
+        ->and($recordingStreetLightProof->asked)->toBe(0)
+        ->and($recordingStreetLightProof->remembered)->toBe(0);
+})->with([
+    'a ride' => [Sport::Gravel, true],
+    'a road ride' => [Sport::Road, true],
+    'a run with lights off' => [Sport::Run, false],
+]);
+
+it('measures a ferry on foot but never counts it as street lights', function (): void {
+    $bodies = [];
+    // The Sint-Amands foot ferry, as the local server matched it: 943 m at 0.74 of its time, whatever use_lit is.
+    $mock = recordingLights($bodies, fn (): MockResponse => MockResponse::make(['edges' => [
+        ['surface' => 'paved', 'use' => 'footway', 'length' => 0.087, 'end_node' => ['elapsed_time' => 52.2, 'elapsed_cost' => 52.2]],
+        ['surface' => 'paved', 'use' => 'ferry', 'length' => 0.943, 'end_node' => ['elapsed_time' => 692.7, 'elapsed_cost' => 526.2]],
+        ['surface' => 'paved', 'use' => 'cycleway', 'length' => 0.826, 'end_node' => ['elapsed_time' => 1188.3, 'elapsed_cost' => 4491.0]],
+        ['surface' => 'paved', 'use' => 'road', 'length' => 0.05],
+    ]], 200));
+    $connector = new ValhallaConnector('https://valhalla.test');
+    $connector->withMockClient($mock);
+
+    $roadDescription = new ValhallaRoadDescriber($connector)->describe(Sport::Walk, describedLine());
+
+    expect($roadDescription->streetLights)->toEqual(new StreetLights(87, 1856));
+});
+
+it('matches a ride as before, and reads no street lights', function (): void {
+    $bodies = [];
+    $mock = recordingLights($bodies, litPieces());
+    $connector = new ValhallaConnector('https://valhalla.test');
+    $connector->withMockClient($mock);
+
+    $roadDescription = new ValhallaRoadDescriber($connector, maxPieceMetres: 300)->describe(Sport::Gravel, describedLine());
+    $surface = $bodies['surface'][0] ?? [];
+
+    expect($roadDescription->streetLights)->toBeNull()
+        ->and($surface['costing_options'] ?? null)->toBe(ValhallaCosting::trace(Sport::Gravel)['costing_options'])
+        ->and($surface['filters'] ?? null)->toBe(['attributes' => ['edge.surface', 'edge.length'], 'action' => 'include']);
+    $mock->assertSentCount(6);
+});
+
+it('matches a walk as before when street lights are switched off', function (): void {
+    $bodies = [];
+    $mock = recordingLights($bodies, litPieces());
+    $connector = new ValhallaConnector('https://valhalla.test');
+    $connector->withMockClient($mock);
+
+    $roadDescription = new ValhallaRoadDescriber($connector, maxPieceMetres: 300, streetLights: false)->describe(Sport::Run, describedLine());
+    $surface = $bodies['surface'][0] ?? [];
+
+    expect($roadDescription->streetLights)->toBeNull()
+        ->and($surface['costing_options'] ?? null)->toBe(ValhallaCosting::trace(Sport::Run)['costing_options'])
+        ->and($surface['filters'] ?? null)->toBe(['attributes' => ['edge.surface', 'edge.length'], 'action' => 'include']);
 });
 
 it('reads a long line in pieces and lines their distances up', function (): void {
@@ -263,6 +504,35 @@ it('keeps what came back when the heights are turned away as busy, even the seco
         ->and($roadDescription->profile)->toBe([]);
     // The heights are asked once more, a moment later; the rest is kept.
     $mock->assertSentCount(4);
+});
+
+it('leaves the climb unknown when one piece of a long line gets no heights, even the second time', function (): void {
+    $heightCalls = 0;
+    $mock = new MockClient([
+        TraceRouteRequest::class => traceRouteResponse(),
+        TraceAttributesRequest::class => MockResponse::make(['edges' => [['surface' => 'paved', 'length' => 0.2]]], 200),
+        // The first piece of describedLine() has three points, the second two.
+        HeightRequest::class => function (PendingRequest $pendingRequest) use (&$heightCalls): MockResponse {
+            $heightCalls++;
+            $shape = $pendingRequest->body()?->all()['encoded_polyline'] ?? '';
+
+            return count(Polyline::decode(is_string($shape) ? $shape : '')) === 3
+                ? MockResponse::make(['error_code' => 429, 'error' => 'Too many requests'], 429)
+                : MockResponse::make(['range_height' => [[0, 5], [140, 60]]], 200);
+        },
+    ]);
+    $connector = new ValhallaConnector('https://valhalla.test');
+    $connector->withMockClient($mock);
+
+    // Each hop is about 140 m, so a 300 m limit gives two pieces.
+    $roadDescription = new ValhallaRoadDescriber($connector, maxPieceMetres: 300, retryPauseMilliseconds: 0)->describe(Sport::Road, describedLine());
+
+    // The second piece's heights alone would be a climb from part of the line.
+    expect($heightCalls)->toBe(3)
+        ->and($roadDescription->profile)->toBe([])
+        ->and($roadDescription->complete)->toBeFalse()
+        ->and($roadDescription->cues)->not->toBeEmpty()
+        ->and($roadDescription->surfaces)->not->toBeEmpty();
 });
 
 it('says why, when nothing came back even the second time', function (): void {

@@ -1530,11 +1530,11 @@
                 },
                 "responses": {
                     "200": {
-                        "description": "The details of the line.",
+                        "description": "The details of the line, with how long it takes.",
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/RouteDetails"
+                                    "$ref": "#/components/schemas/PlannedRouteDetails"
                                 }
                             }
                         }
@@ -2245,7 +2245,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "The details, or null for a route saved before they were read.",
+                        "description": "The details, or null for a route saved before they were read, and how long the route takes.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -2264,10 +2264,16 @@
                                                     ]
                                                 }
                                             ]
+                                        },
+                                        "moving_seconds": {
+                                            "type": "integer",
+                                            "description": "How long the route takes at an easy pace for its sport, in seconds, from its length and climb. Stops are not counted. Null for a leg, or when the heights are not known for the whole route. Never stored.",
+                                            "nullable": true
                                         }
                                     },
                                     "required": [
-                                        "details"
+                                        "details",
+                                        "moving_seconds"
                                     ]
                                 }
                             }
@@ -2821,6 +2827,27 @@
                     "legs"
                 ]
             },
+            "PlannedRouteDetails": {
+                "description": "The details of a line in the planner, with how long it takes.",
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/RouteDetails"
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "moving_seconds": {
+                                "type": "integer",
+                                "description": "How long the line takes at an easy pace for its sport, in seconds, from its length and climb. Stops are not counted. Null when the heights did not come back. Never stored.",
+                                "nullable": true
+                            }
+                        },
+                        "required": [
+                            "moving_seconds"
+                        ]
+                    }
+                ]
+            },
             "ReshapedLoop": {
                 "type": "object",
                 "properties": {
@@ -2996,6 +3023,24 @@
                         "items": {
                             "$ref": "#/components/schemas/RouteStop"
                         }
+                    },
+                    "street_lights": {
+                        "type": "object",
+                        "description": "On foot only. Metres with street lights on the map, of the metres the map server matched. Absent when not read.",
+                        "properties": {
+                            "lit_metres": {
+                                "type": "integer",
+                                "minimum": 0
+                            },
+                            "measured_metres": {
+                                "type": "integer",
+                                "minimum": 0
+                            }
+                        },
+                        "required": [
+                            "lit_metres",
+                            "measured_metres"
+                        ]
                     }
                 },
                 "required": [
@@ -3431,6 +3476,11 @@
                         ],
                         "description": "The climb, surfaces, turns, and stops. Null for a multisport plan or a route saved before they were read."
                     },
+                    "moving_seconds": {
+                        "type": "integer",
+                        "description": "How long the route takes at an easy pace for its sport, in seconds, from its length and climb. Stops are not counted. Null for a multisport plan, or when the heights are not known for the whole route.",
+                        "nullable": true
+                    },
                     "legs": {
                         "type": "array",
                         "description": "The legs of a multisport plan, in order. Empty for a single sport.",
@@ -3510,7 +3560,8 @@
                     "image_url",
                     "layout",
                     "legs",
-                    "details"
+                    "details",
+                    "moving_seconds"
                 ]
             },
             "SharedRoutePage": {
@@ -3636,6 +3687,15 @@
                                         "minimize",
                                         "neutral",
                                         "maximize"
+                                    ]
+                                },
+                                "roads": {
+                                    "type": "string",
+                                    "description": "lit: on foot, streets with street lights on the map first; a bike treats it as quiet",
+                                    "enum": [
+                                        "quiet",
+                                        "any",
+                                        "lit"
                                     ]
                                 },
                                 "latitude": {
@@ -3981,9 +4041,11 @@
                                 },
                                 "roads": {
                                     "type": "string",
+                                    "description": "lit: on foot, streets with street lights on the map first; a bike treats it as quiet",
                                     "enum": [
                                         "quiet",
-                                        "any"
+                                        "any",
+                                        "lit"
                                     ]
                                 },
                                 "turn": {
@@ -4052,9 +4114,11 @@
                                 },
                                 "roads": {
                                     "type": "string",
+                                    "description": "lit: on foot, streets with street lights on the map first; a bike treats it as quiet",
                                     "enum": [
                                         "quiet",
-                                        "any"
+                                        "any",
+                                        "lit"
                                     ]
                                 },
                                 "coordinates": {
@@ -4132,9 +4196,11 @@
                                 },
                                 "roads": {
                                     "type": "string",
+                                    "description": "lit: on foot, streets with street lights on the map first; a bike treats it as quiet",
                                     "enum": [
                                         "quiet",
-                                        "any"
+                                        "any",
+                                        "lit"
                                     ]
                                 },
                                 "distance_metres": {
@@ -4527,9 +4593,11 @@
                                 },
                                 "roads": {
                                     "type": "string",
+                                    "description": "lit: on foot, streets with street lights on the map first; a bike is saved as quiet",
                                     "enum": [
                                         "quiet",
-                                        "any"
+                                        "any",
+                                        "lit"
                                     ]
                                 },
                                 "distance_metres": {

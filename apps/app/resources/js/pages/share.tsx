@@ -1,12 +1,16 @@
 import { Head } from '@inertiajs/react';
 import * as maplibregl from 'maplibre-gl';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { DaylightLine } from '@/components/daylight-line';
 import {
     RouteCues,
     RouteProfile,
+    StreetLightsLine,
     SurfaceBar,
 } from '@/components/route-details';
 import { type PlayerLine, RoutePlayer } from '@/components/route-player';
+import { useHydrated } from '@/hooks/use-hydrated';
+import { endsAway, isFootSport } from '@/lib/daylight';
 import { streetsMapStyle } from '@/lib/maplibre';
 import { legColour, legDeviceName } from '@/lib/multisport';
 import {
@@ -51,6 +55,8 @@ type SharedRoute = {
     }>;
     details: RouteDetails | null;
     image_url: string;
+    /** About how long the route takes at an easy pace, in seconds. Null for multisport or with no climb. */
+    moving_seconds?: number | null;
 };
 
 const sportLabel: Record<string, string> = {
@@ -87,6 +93,7 @@ const hillsLabel: Record<string, string> = {
 const roadsLabel: Record<string, string> = {
     quiet: 'Quiet first',
     any: 'Any road',
+    lit: 'Lit streets first',
 };
 
 const layoutLabel: Record<string, string> = {
@@ -136,6 +143,9 @@ export default function Share({
     const asideRef = useRef<HTMLElement>(null);
     const [copied, setCopied] = useState(false);
     const [steepness, setSteepness] = useState(false);
+    // The sun depends on the reader's clock and zone, so the server draws
+    // the page without it, and the browser adds it once it takes over.
+    const hydrated = useHydrated();
     // A multisport plan shows one land leg's climb at a time.
     const detailLegs = route.legs.flatMap((leg, index) =>
         leg.details ? [index] : [],
@@ -146,6 +156,9 @@ export default function Share({
     const shownDetails =
         route.legs.length > 0 ? (detailLeg?.details ?? null) : route.details;
     const shownLine = detailLeg?.coordinates ?? route.coordinates;
+    // The sun where a route ends, or at a multisport plan's start.
+    const daylightAt =
+        route.legs.length > 0 ? route.coordinates[0] : route.coordinates.at(-1);
     const kilometres = (route.distance_metres / 1000).toFixed(1);
     const legColours = route.legs.map((leg, index) =>
         legColour('bold', index, leg.color),
@@ -432,6 +445,21 @@ export default function Share({
                         ? ` · Multisport · ${route.legs.length} legs`
                         : ` · ${sportLabel[route.sport] ?? route.sport}`}
                 </p>
+                {daylightAt === undefined ? null : (
+                    <DaylightLine
+                        hydrated={hydrated}
+                        at={daylightAt}
+                        sunOnly={route.legs.length > 0}
+                        movingSeconds={route.moving_seconds ?? null}
+                        time={
+                            typeof route.moving_seconds === 'number'
+                                ? 'ready'
+                                : 'failed'
+                        }
+                        endsAway={endsAway(route.coordinates)}
+                        onFoot={isFootSport(route.sport)}
+                    />
+                )}
                 {route.legs.length > 0 ? (
                     <ol className="legs">
                         {route.legs.map((leg, index) => (
@@ -492,6 +520,18 @@ export default function Share({
                             }}
                         />
                         <SurfaceBar details={shownDetails} />
+                        <StreetLightsLine
+                            details={shownDetails}
+                            totalMetres={
+                                detailLeg?.distance_metres ??
+                                route.distance_metres
+                            }
+                            litChosen={
+                                route.legs.length === 0 &&
+                                route.roads === 'lit' &&
+                                isFootSport(route.sport)
+                            }
+                        />
                         <RouteCues
                             details={shownDetails}
                             onFocusPoint={(point) => {

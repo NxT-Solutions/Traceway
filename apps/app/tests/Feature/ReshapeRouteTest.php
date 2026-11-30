@@ -229,3 +229,47 @@ it('keeps a loop closed', function (): void {
         ])
         ->assertUnprocessable();
 });
+
+it('keeps lit streets first on the legs it plans again, and the way home', function (string $mode, int $queries): void {
+    $this->actingAs(User::factory()->create())
+        ->postJson(route('routes.reshape'), [
+            'sport' => 'run',
+            'surface' => 'paved',
+            'elevation' => 'neutral',
+            'roads' => 'lit',
+            'mode' => $mode,
+            'finish' => $mode === 'build',
+            'line' => SQUARE_LINE,
+            'waypoints' => SQUARE_POINTS,
+            'change' => ['kind' => 'move', 'index' => 3, 'latitude' => 51.081, 'longitude' => 3.699],
+        ])
+        ->assertOk();
+
+    expect($this->engine->asked)->toHaveCount($queries);
+
+    foreach ($this->engine->asked as $routeQuery) {
+        expect($routeQuery->preferQuiet)->toBeTrue()
+            ->and($routeQuery->preferLit)->toBeTrue();
+    }
+})->with([
+    'a loop' => ['loop', 1],
+    'a built route' => ['build', 2],
+]);
+
+it('reshapes lit streets first as quiet first on a bike', function (): void {
+    $this->actingAs(User::factory()->create())
+        ->postJson(route('routes.reshape'), [
+            'sport' => 'gravel',
+            'surface' => 'mixed',
+            'elevation' => 'neutral',
+            'roads' => 'lit',
+            'mode' => 'loop',
+            'line' => SQUARE_LINE,
+            'waypoints' => SQUARE_POINTS,
+            'change' => ['kind' => 'reroute', 'legs' => [0]],
+        ])
+        ->assertOk();
+
+    expect($this->engine->asked[0]->preferQuiet)->toBeTrue()
+        ->and($this->engine->asked[0]->preferLit)->toBeFalse();
+});

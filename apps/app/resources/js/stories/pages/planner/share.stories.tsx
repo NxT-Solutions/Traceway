@@ -60,8 +60,9 @@ async function download(
 let copies: ReturnType<typeof catchCopies> = { copied: [], restore: () => {} };
 
 /**
- * A 9 km run around Westerlo: the map, what it was planned with, the climb, surfaces, turns, and stops. The GPX and
- * FIT links give the course files, and Copy link copies the page's address.
+ * A 9 km run around Westerlo: the map, what it was planned with, when to start to be back before sunset, the climb,
+ * surfaces, street lights, turns, and stops. The GPX and FIT links give the course files, and Copy link copies the
+ * page's address.
  */
 export const Route: Story = {
     beforeEach: () => {
@@ -71,6 +72,42 @@ export const Route: Story = {
     },
     play: async ({ canvasElement, step }) => {
         const canvas = within(canvasElement);
+
+        await step('It was planned with Lit streets first', async () => {
+            const planned = within(
+                await canvas.findByRole('region', {
+                    name: 'How it was planned',
+                }),
+            );
+            await expect(planned.getByText('Lit streets first')).toBeVisible();
+        });
+
+        await step('The time, and when to start', async () => {
+            const daylight = within(
+                await canvas.findByRole('region', { name: 'Daylight' }),
+            );
+            await expect(
+                daylight.getByText(
+                    'About 1 h 20 min at an easy pace, plus stops.',
+                ),
+            ).toBeVisible();
+            await expect(
+                await daylight.findByText(
+                    /^Start by \d\d:\d\d to be back before sunset at \d\d:\d\d\.$/,
+                ),
+            ).toBeVisible();
+        });
+
+        await step('Street lights along it', async () => {
+            await expect(
+                canvas.getByText(
+                    /^Street lights: at least \d+\.\d km of \d+\.\d km\.$/,
+                ),
+            ).toBeVisible();
+            await expect(
+                canvas.getByText('Not every street light is on the map.'),
+            ).toBeVisible();
+        });
 
         await step('GPX gives the course as a GPX track', async () => {
             const gpx = await canvas.findByRole('link', { name: 'GPX' });
@@ -107,13 +144,19 @@ export const Route: Story = {
 };
 
 /**
- * A duathlon: each leg in its own colour, and the climb of one land leg at a time. Each land leg has its own FIT
- * course, named for the device.
+ * A duathlon: each leg in its own colour, and the climb of one land leg at a time, with street lights on the runs.
+ * The daylight line gives the sun at the start alone. Each land leg has its own FIT course, named for the device.
  */
 export const Multisport: Story = {
     args: { route: sharedDuathlon },
     play: async ({ canvasElement, step }) => {
         const canvas = within(canvasElement);
+
+        await step('The sun alone, with no time for the session', async () => {
+            await expect(
+                await canvas.findByRole('region', { name: 'Daylight' }),
+            ).toHaveTextContent(/^Sunset is at \d\d:\d\d\.$/);
+        });
 
         await step('One FIT course per leg', async () => {
             const legs = await canvas.findAllByRole('link', {
@@ -131,10 +174,14 @@ export const Multisport: Story = {
             );
         });
 
-        await step('Show the ride’s climb', async () => {
+        await step('Show the ride’s climb, with no street lights', async () => {
+            await expect(
+                canvas.getByText(/^Street lights: at least/),
+            ).toBeVisible();
             const ride = canvas.getByRole('tab', { name: '2 Road' });
             await userEvent.click(ride);
             await expect(ride).toHaveAttribute('aria-selected', 'true');
+            await expect(canvas.queryByText(/Street lights/)).toBeNull();
         });
     },
 };
@@ -150,4 +197,9 @@ export const Phone: Story = {
  */
 export const Embed: Story = {
     args: { route: sharedRoute, embed: true, draw_image: undefined },
+    play: async ({ canvasElement }) => {
+        await expect(
+            within(canvasElement).queryByRole('region', { name: 'Daylight' }),
+        ).toBeNull();
+    },
 };

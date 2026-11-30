@@ -246,6 +246,7 @@ final class PersonalDataQuery
                 'finish_coordinates',
                 'layout',
                 'legs',
+                'details',
                 'created_at',
                 'updated_at',
             ]);
@@ -268,7 +269,8 @@ final class PersonalDataQuery
                 $reader->iso('created_at'),
                 $reader->iso('updated_at'),
                 $reader->optionalString('layout'),
-                array_map(fn (SavedLeg $savedLeg): array => $savedLeg->toArray(), $reader->legs('legs')),
+                array_map(fn (SavedLeg $savedLeg): array => $savedLeg->toStored(), $reader->legs('legs')),
+                $reader->details('details')?->toArray(),
             );
         }
 

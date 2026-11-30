@@ -12,6 +12,12 @@ use InvalidArgumentException;
  */
 final readonly class RouteDetails
 {
+    /** How far the heights may stop short of either end of a route, or skip along it, as a share of its length. */
+    public const float COVER_SHARE = 0.05;
+
+    /** And never less than this, so a short route is not held to a few metres. */
+    public const int COVER_METRES = 500;
+
     /**
      * @param  list<ProfilePoint>  $profile
      * @param  list<SurfaceShare>  $surfaces
@@ -28,6 +34,13 @@ final readonly class RouteDetails
         // False when the map server left part of the line out. Such details
         // are shown, not remembered, so the next read can fill the gap.
         public bool $complete = true,
+        // On foot, the street lights on the map. Null when they were not
+        // read: a ride, a route read before, or a server that did not say.
+        public ?StreetLights $streetLights = null,
+        // True when the street lights were left out only because no line on
+        // this server had proved the lit price lately. Never written, so it
+        // is only ever true on a fresh read, which is not cached.
+        public bool $streetLightsUnproven = false,
     ) {}
 
     /**
@@ -40,13 +53,45 @@ final readonly class RouteDetails
     }
 
     /**
+     * Whether the heights cover a route this long: they start at its start,
+     * reach its finish, and skip no stretch of it. Only then is the climb the
+     * whole route's, and good for a time to start by. A route saved before
+     * Traceway kept only whole profiles can hold the heights of the pieces
+     * the map server answered for, whose climb is too small. The heights are
+     * read along a line straightened between samples, so they end about 1%
+     * short of the route, which the slack allows.
+     */
+    public function climbCovers(int $distanceMetres): bool
+    {
+        $count = count($this->profile);
+
+        if ($count === 0) {
+            return false;
+        }
+
+        $slack = max(self::COVER_METRES, $distanceMetres * self::COVER_SHARE);
+
+        if ($this->profile[0]->distanceMetres > $slack || $this->profile[$count - 1]->distanceMetres < $distanceMetres - $slack) {
+            return false;
+        }
+
+        for ($index = 1; $index < $count; $index++) {
+            if ($this->profile[$index]->distanceMetres - $this->profile[$index - 1]->distanceMetres > $slack) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * The same details with these stops.
      *
      * @param  list<Stop>  $stops
      */
     public function withStops(array $stops): self
     {
-        return new self($this->profile, $this->ascentMetres, $this->descentMetres, $this->surfaces, $this->cues, $stops, $this->complete);
+        return new self($this->profile, $this->ascentMetres, $this->descentMetres, $this->surfaces, $this->cues, $stops, $this->complete, $this->streetLights, $this->streetLightsUnproven);
     }
 
     /**
@@ -94,11 +139,11 @@ final readonly class RouteDetails
     }
 
     /**
-     * @return array{profile: list<array{0: int, 1: float}>, ascent_metres: int, descent_metres: int, surfaces: list<array{surface: string, metres: int}>, cues: list<array{distance_metres: int, longitude: float, latitude: float, turn: string, street: string|null}>, stops: list<array{distance_metres: int, longitude: float, latitude: float, kind: string, name: string|null}>}
+     * @return array{profile: list<array{0: int, 1: float}>, ascent_metres: int, descent_metres: int, surfaces: list<array{surface: string, metres: int}>, cues: list<array{distance_metres: int, longitude: float, latitude: float, turn: string, street: string|null}>, stops: list<array{distance_metres: int, longitude: float, latitude: float, kind: string, name: string|null}>, street_lights?: array{lit_metres: int, measured_metres: int}}
      */
     public function toArray(): array
     {
-        return [
+        $array = [
             'profile' => array_map(
                 fn (ProfilePoint $profilePoint): array => [$profilePoint->distanceMetres, round($profilePoint->elevationMetres, 1)],
                 $this->profile,
@@ -130,6 +175,13 @@ final readonly class RouteDetails
                 $this->stops,
             ),
         ];
+
+        // Left out when not read, so a ride and an older route read as before.
+        if ($this->streetLights instanceof StreetLights) {
+            $array['street_lights'] = $this->streetLights->toArray();
+        }
+
+        return $array;
     }
 
     /**
@@ -198,6 +250,7 @@ final readonly class RouteDetails
             $surfaces,
             $cues,
             $stops,
+            streetLights: StreetLights::fromArray($data['street_lights'] ?? null),
         );
     }
 

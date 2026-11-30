@@ -11,7 +11,9 @@ import type { Preview } from '@storybook/react-vite';
 import { HttpResponse, http } from 'msw';
 import { setupWorker } from 'msw/browser';
 import { mswLoader } from 'msw-storybook-addon/csf3';
+import { type ReactNode, useMemo } from 'react';
 import { configure } from 'storybook/test';
+import { ClockContext } from '../resources/js/hooks/use-clock';
 import { Appearance } from '../resources/js/stories/support/appearance';
 import { ThemedDocsContainer } from './docs-container';
 
@@ -96,6 +98,50 @@ function refuseRealServer() {
     } as typeof XMLHttpRequest.prototype.open;
 }
 
+/** 10:00 in Brussels on a late-November morning: what a story reads as now, unless it sets parameters.clock. */
+const defaultClock = {
+    now: '2026-11-29T09:00:00Z',
+    timeZone: 'Europe/Brussels',
+};
+
+/** A story's parameters.clock, { now: ISO string, timeZone? }, or the default. */
+function storyClock(value: unknown): { now: string; timeZone?: string } {
+    if (typeof value !== 'object' || value === null) {
+        return defaultClock;
+    }
+
+    const { now, timeZone } = value as Record<string, unknown>;
+
+    if (typeof now !== 'string') {
+        return defaultClock;
+    }
+
+    return typeof timeZone === 'string' ? { now, timeZone } : { now };
+}
+
+/**
+ * Pins the time now and the zone times are shown in, so a story that tells the time (the daylight line) reads the
+ * same minute on every run and every machine.
+ */
+function PinnedClock({
+    now,
+    timeZone,
+    children,
+}: {
+    now: string;
+    timeZone?: string;
+    children: ReactNode;
+}) {
+    const clock = useMemo(
+        () => ({ now: () => new Date(now), timeZone }),
+        [now, timeZone],
+    );
+
+    return (
+        <ClockContext.Provider value={clock}>{children}</ClockContext.Provider>
+    );
+}
+
 const preview: Preview = {
     // A docs page for every component, built from its stories, props and
     // JSDoc. A story file opts out with `tags: ['!autodocs']`.
@@ -148,13 +194,19 @@ const preview: Preview = {
             import.meta.env.STORYBOOK_APPEARANCE === 'dark' ? 'dark' : 'light',
     },
     decorators: [
-        (Story, { globals }) => (
-            <Appearance
-                mode={globals.appearance === 'dark' ? 'dark' : 'light'}
-            >
-                <Story />
-            </Appearance>
-        ),
+        (Story, { globals, parameters }) => {
+            const clock = storyClock(parameters.clock);
+
+            return (
+                <PinnedClock now={clock.now} timeZone={clock.timeZone}>
+                    <Appearance
+                        mode={globals.appearance === 'dark' ? 'dark' : 'light'}
+                    >
+                        <Story />
+                    </Appearance>
+                </PinnedClock>
+            );
+        },
     ],
     parameters: {
         layout: 'padded',
@@ -199,6 +251,11 @@ const preview: Preview = {
                 phone: {
                     name: 'Phone',
                     styles: { width: '390px', height: '844px' },
+                },
+                // The story test runner does not turn a viewport, so a phone on its side is its own size.
+                phoneSide: {
+                    name: 'Phone on its side',
+                    styles: { width: '844px', height: '390px' },
                 },
                 tablet: {
                     name: 'Tablet',

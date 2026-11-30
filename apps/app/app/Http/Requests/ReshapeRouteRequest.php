@@ -6,6 +6,7 @@ namespace App\Http\Requests;
 
 use App\Domain\Routing\ElevationBias;
 use App\Domain\Routing\Reshape;
+use App\Domain\Routing\Roads;
 use App\Domain\Routing\RouteChange;
 use App\Domain\Routing\RouteChangeKind;
 use App\Domain\Routing\RouteQuery;
@@ -30,7 +31,7 @@ use OpenApi\Attributes\RequestBody;
             new Property(property: 'sport', type: 'string', enum: ['road', 'gravel', 'mtb', 'run', 'trail_run', 'walk', 'hike']),
             new Property(property: 'surface', type: 'string', enum: ['paved', 'mixed', 'dirt']),
             new Property(property: 'elevation', type: 'string', enum: ['minimize', 'neutral', 'maximize']),
-            new Property(property: 'roads', type: 'string', enum: ['quiet', 'any']),
+            new Property(property: 'roads', description: 'lit: on foot, streets with street lights on the map first; a bike treats it as quiet', type: 'string', enum: ['quiet', 'any', 'lit']),
             new Property(property: 'distance_metres', description: 'The length asked for, for a loop.', type: 'integer', maximum: 300000, minimum: 1000),
             new Property(property: 'mode', description: 'A loop Traceway planned, or a route the rider built from points.', type: 'string', enum: ['loop', 'build']),
             new Property(property: 'finish', description: 'A built route whose last leg is the way home Traceway found.', type: 'boolean'),
@@ -68,7 +69,7 @@ class ReshapeRouteRequest extends FormRequest
             'sport' => ['required', Rule::enum(Sport::class)],
             'surface' => ['required', Rule::enum(Surface::class)],
             'elevation' => ['required', Rule::enum(ElevationBias::class)],
-            'roads' => ['sometimes', Rule::in(['quiet', 'any'])],
+            'roads' => ['sometimes', Rule::enum(Roads::class)],
             'distance_metres' => ['sometimes', 'integer', 'min:1000', 'max:300000'],
             'mode' => ['required', Rule::in(['loop', 'build'])],
             'finish' => ['sometimes', 'boolean'],
@@ -95,16 +96,19 @@ class ReshapeRouteRequest extends FormRequest
         /** @var array{sport: string, surface: string, elevation: string, roads?: string, distance_metres?: int, mode: string} $validated */
         $validated = $this->validated();
         $start = $this->waypoints()[0];
+        $sport = Sport::from($validated['sport']);
+        $roads = Roads::from($validated['roads'] ?? 'quiet')->for($sport, config()->boolean('services.valhalla.street_lights', default: true));
 
         return new RouteQuery(
-            sport: Sport::from($validated['sport']),
+            sport: $sport,
             shape: $this->isLoop() ? Shape::Loop : Shape::PointToPoint,
             distanceMetres: $validated['distance_metres'] ?? 5_000,
             surface: Surface::from($validated['surface']),
             elevation: ElevationBias::from($validated['elevation']),
             startLatitude: $start[1],
             startLongitude: $start[0],
-            preferQuiet: ($validated['roads'] ?? 'quiet') === 'quiet',
+            preferQuiet: $roads->preferQuiet(),
+            preferLit: $roads->preferLit(),
         );
     }
 

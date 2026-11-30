@@ -44,10 +44,18 @@ class ShowSavedRouteDetailsController extends Controller
     )]
     #[Response(
         response: HttpResponse::HTTP_OK,
-        description: 'The details, or null for a route saved before they were read.',
+        description: 'The details, or null for a route saved before they were read, and how long the route takes.',
         content: new JsonContent(
-            required: ['details'],
-            properties: [new Property(property: 'details', ref: '#/components/schemas/RouteDetails', nullable: true)],
+            required: ['details', 'moving_seconds'],
+            properties: [
+                new Property(property: 'details', ref: '#/components/schemas/RouteDetails', nullable: true),
+                new Property(
+                    property: 'moving_seconds',
+                    description: 'How long the route takes at an easy pace for its sport, in seconds, from its length and climb. Stops are not counted. Null for a leg, or when the heights are not known for the whole route. Never stored.',
+                    type: 'integer',
+                    nullable: true,
+                ),
+            ],
         ),
     )]
     #[Response(
@@ -67,14 +75,17 @@ class ShowSavedRouteDetailsController extends Controller
         abort_unless($user instanceof User, 401);
 
         $leg = $request->query('leg');
-        $routeDetails = $savedRouteDetailsQuery->findOwned(
+        $savedRouteDetails = $savedRouteDetailsQuery->findOwned(
             new RouteId($savedRoute),
             $user->id,
             is_string($leg) && ctype_digit($leg) ? (int) $leg : null,
         );
 
+        $routeDetails = $savedRouteDetails->routeDetails;
+
         return response()->json([
             'details' => $routeDetails instanceof RouteDetails ? new RouteDetailsResponse($routeDetails)->toArray() : null,
+            'moving_seconds' => $savedRouteDetails->movingSeconds,
         ]);
     }
 }

@@ -377,3 +377,122 @@ it('asks a guest to log in before previewing a loop', function (): void {
     $this->postJson(route('routes.preview'), [])
         ->assertUnauthorized();
 });
+
+/**
+ * An engine that keeps every query it was asked: the loops, the built line, and the way home.
+ */
+function roadsRecorder(): object
+{
+    return new class implements RoutingEngine
+    {
+        /** @var list<RouteQuery> */
+        public array $asked = [];
+
+        public function route(RouteQuery $routeQuery): GeneratedRoute
+        {
+            return $this->candidates($routeQuery)[0];
+        }
+
+        /**
+         * @return GeneratedRoute[]
+         */
+        public function candidates(RouteQuery $routeQuery): array
+        {
+            $this->asked[] = $routeQuery;
+
+            return [new GeneratedRoute($routeQuery, [[3.72, 51.05], [3.8, 51.1], [3.72, 51.05]], 18_000, 90)];
+        }
+
+        public function trace(RouteQuery $routeQuery, array $waypoints): GeneratedRoute
+        {
+            $this->asked[] = $routeQuery;
+
+            return new GeneratedRoute($routeQuery, $waypoints, 6_000, 40);
+        }
+
+        public function closeLoop(RouteQuery $routeQuery, array $ridden, array $from, array $to): GeneratedRoute
+        {
+            $this->asked[] = $routeQuery;
+
+            return new GeneratedRoute($routeQuery, [$from, [4.95, 51.12], $to], 14_000, 80);
+        }
+    };
+}
+
+/**
+ * @return array<string, mixed>
+ */
+function roadsBody(string $endpoint, string $sport, string $roads): array
+{
+    $common = ['sport' => $sport, 'surface' => 'paved', 'elevation' => 'neutral', 'roads' => $roads, 'latitude' => 51.05, 'longitude' => 3.72];
+
+    return $endpoint === 'routes.preview'
+        ? $common + ['distance_metres' => 10_000]
+        : $common + ['follow' => true, 'finish' => true, 'points' => [['latitude' => 51.07, 'longitude' => 3.75]]];
+}
+
+dataset('planning endpoints', [
+    'a loop' => ['routes.preview', 1],
+    'a built route and its way home' => ['routes.build', 2],
+]);
+
+it('keeps lit streets first on foot, on quiet ways too', function (string $endpoint, int $queries): void {
+    $engine = roadsRecorder();
+    $this->app->instance(RoutingEngine::class, $engine);
+
+    $this->actingAs(User::factory()->create())
+        ->postJson(route($endpoint), roadsBody($endpoint, 'run', 'lit'))
+        ->assertOk();
+
+    expect($engine->asked)->toHaveCount($queries);
+
+    foreach ($engine->asked as $routeQuery) {
+        expect($routeQuery->preferQuiet)->toBeTrue()
+            ->and($routeQuery->preferLit)->toBeTrue();
+    }
+})->with('planning endpoints');
+
+it('plans lit streets first as quiet first on a bike', function (string $endpoint, int $queries): void {
+    $engine = roadsRecorder();
+    $this->app->instance(RoutingEngine::class, $engine);
+
+    $this->actingAs(User::factory()->create())
+        ->postJson(route($endpoint), roadsBody($endpoint, 'road', 'lit'))
+        ->assertOk();
+
+    expect($engine->asked)->toHaveCount($queries);
+
+    foreach ($engine->asked as $routeQuery) {
+        expect($routeQuery->preferQuiet)->toBeTrue()
+            ->and($routeQuery->preferLit)->toBeFalse();
+    }
+})->with('planning endpoints');
+
+it('plans lit streets first as quiet first while street lights are switched off', function (string $endpoint, int $queries): void {
+    config()->set('services.valhalla.street_lights', value: false);
+    $engine = roadsRecorder();
+    $this->app->instance(RoutingEngine::class, $engine);
+
+    $this->actingAs(User::factory()->create())
+        ->postJson(route($endpoint), roadsBody($endpoint, 'walk', 'lit'))
+        ->assertOk();
+
+    expect($engine->asked)->toHaveCount($queries);
+
+    foreach ($engine->asked as $routeQuery) {
+        expect($routeQuery->preferQuiet)->toBeTrue()
+            ->and($routeQuery->preferLit)->toBeFalse();
+    }
+})->with('planning endpoints');
+
+it('turns away roads it does not know', function (string $endpoint): void {
+    $this->app->instance(RoutingEngine::class, roadsRecorder());
+
+    $this->actingAs(User::factory()->create())
+        ->postJson(route($endpoint), roadsBody($endpoint, 'run', 'dark'))
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('roads');
+})->with([
+    'a loop' => ['routes.preview'],
+    'a built route' => ['routes.build'],
+]);

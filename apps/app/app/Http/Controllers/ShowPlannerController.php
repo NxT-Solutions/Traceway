@@ -36,6 +36,7 @@ class ShowPlannerController extends Controller
             'showTour' => ! Impersonation::active($request) && ! $userRepository->toured(new RiderId($user->id)),
             'avoided' => $avoidedStretchesQuery->forRider($user->id),
             'near' => $this->near($request),
+            'litStreets' => config()->boolean('services.valhalla.street_lights', default: true),
         ]);
     }
 

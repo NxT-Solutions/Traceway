@@ -25,6 +25,28 @@ it('publishes one spec for the signed-in person and a signed share', function ()
         ->and($document['components']['schemas']['Error']['properties'])->not->toHaveKey('exception');
 });
 
+it('documents the street lights and the time a route takes', function (): void {
+    Artisan::call('l5-swagger:generate', ['documentation' => 'traceway']);
+
+    $document = spec('api-docs.json');
+    $schemas = $document['components']['schemas'];
+    $streetLights = $schemas['RouteDetails']['properties']['street_lights'];
+    $planned = $schemas['PlannedRouteDetails']['allOf'];
+    $savedDetails = $document['paths']['/routes/saved/{savedRoute}/details']['get']['responses']['200']['content']['application/json']['schema'];
+
+    expect($schemas['RouteDetails']['required'])->not->toContain('street_lights')
+        ->and($streetLights['required'])->toBe(['lit_metres', 'measured_metres'])
+        ->and($streetLights['properties']['lit_metres']['type'])->toBe('integer')
+        ->and($planned[0]['$ref'])->toBe('#/components/schemas/RouteDetails')
+        ->and($planned[1]['required'])->toBe(['moving_seconds'])
+        ->and($planned[1]['properties']['moving_seconds']['nullable'])->toBeTrue()
+        ->and($document['paths']['/routes/details']['post']['responses']['200']['content']['application/json']['schema']['$ref'])->toBe('#/components/schemas/PlannedRouteDetails')
+        ->and($savedDetails['required'])->toBe(['details', 'moving_seconds'])
+        ->and($savedDetails['properties']['moving_seconds']['type'])->toBe('integer')
+        ->and($schemas['SharedRoute']['required'])->toContain('moving_seconds')
+        ->and($schemas['SharedRoute']['properties']['moving_seconds']['nullable'])->toBeTrue();
+});
+
 it('draws the reference at one address', function (): void {
     $this->get('/docs')->assertOk()->assertSee('api-reference', false)->assertDontSee('swagger-ui', false);
     $this->get('/docs/public')->assertRedirect('/docs');

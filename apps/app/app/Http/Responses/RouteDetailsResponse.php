@@ -59,6 +59,16 @@ use OpenApi\Attributes\Schema;
             ),
         ),
         new Property(property: 'stops', type: 'array', items: new Items(ref: '#/components/schemas/RouteStop')),
+        new Property(
+            property: 'street_lights',
+            description: 'On foot only. Metres with street lights on the map, of the metres the map server matched. Absent when not read.',
+            required: ['lit_metres', 'measured_metres'],
+            properties: [
+                new Property(property: 'lit_metres', type: 'integer', minimum: 0),
+                new Property(property: 'measured_metres', type: 'integer', minimum: 0),
+            ],
+            type: 'object',
+        ),
     ],
 )]
 final readonly class RouteDetailsResponse

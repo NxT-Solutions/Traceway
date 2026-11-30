@@ -12,6 +12,7 @@ use App\Domain\Routing\Details\RouteDetailer;
 use App\Domain\Routing\Details\Stop;
 use App\Domain\Routing\Details\StopFinder;
 use App\Domain\Routing\Details\StopKind;
+use App\Domain\Routing\Details\StreetLights;
 use App\Domain\Routing\Details\SurfaceShare;
 use App\Domain\Routing\Details\Turn;
 use App\Domain\Routing\Sport;
@@ -30,19 +31,19 @@ function eastLine(): array
  * @param  list<ProfilePoint>  $profile
  * @param  list<Cue>  $cues
  */
-function roadDescriber(array $profile = [], array $cues = []): RoadDescriber
+function roadDescriber(array $profile = [], array $cues = [], ?StreetLights $streetLights = null, bool $streetLightsUnproven = false): RoadDescriber
 {
-    return new readonly class($profile, $cues) implements RoadDescriber
+    return new readonly class($profile, $cues, $streetLights, $streetLightsUnproven) implements RoadDescriber
     {
         /**
          * @param  list<ProfilePoint>  $profile
          * @param  list<Cue>  $cues
          */
-        public function __construct(private array $profile, private array $cues) {}
+        public function __construct(private array $profile, private array $cues, private ?StreetLights $streetLights, private bool $streetLightsUnproven) {}
 
         public function describe(Sport $sport, array $line): RoadDescription
         {
-            return new RoadDescription($this->profile, [new SurfaceShare(RoadSurface::Paved, 2800)], $this->cues);
+            return new RoadDescription($this->profile, [new SurfaceShare(RoadSurface::Paved, 2800)], $this->cues, streetLights: $this->streetLights, streetLightsUnproven: $this->streetLightsUnproven);
         }
     };
 }
@@ -136,4 +137,23 @@ it('drops a turn at the start and one that repeats the turn before it', function
 
 it('asks bikes to look further off the line than feet', function (): void {
     expect(RouteDetailer::stopRadiusMetres(Sport::Gravel))->toBeGreaterThan(RouteDetailer::stopRadiusMetres(Sport::Run));
+});
+
+it('passes on the street lights the road describer read', function (): void {
+    $routeDetailer = new RouteDetailer(roadDescriber(streetLights: new StreetLights(1200, 2800)), stopFinder([
+        new FoundStop(StopKind::Water, 4.02, 51.0005, 'Tap'),
+    ]));
+
+    expect($routeDetailer->road(Sport::Run, eastLine())->streetLights)->toEqual(new StreetLights(1200, 2800))
+        ->and($routeDetailer->for(Sport::Run, eastLine())->streetLights)->toEqual(new StreetLights(1200, 2800))
+        ->and($routeDetailer->for(Sport::Run, eastLine())->stops)->toHaveCount(1)
+        ->and(new RouteDetailer(roadDescriber(), stopFinder([]))->road(Sport::Road, eastLine())->streetLights)->toBeNull();
+});
+
+it('passes on that the street lights wait on the server proof, with the stops too', function (): void {
+    $routeDetailer = new RouteDetailer(roadDescriber(streetLightsUnproven: true), stopFinder([]));
+
+    expect($routeDetailer->road(Sport::Walk, eastLine())->streetLightsUnproven)->toBeTrue()
+        ->and($routeDetailer->for(Sport::Walk, eastLine())->streetLightsUnproven)->toBeTrue()
+        ->and(new RouteDetailer(roadDescriber(), stopFinder([]))->road(Sport::Walk, eastLine())->streetLightsUnproven)->toBeFalse();
 });

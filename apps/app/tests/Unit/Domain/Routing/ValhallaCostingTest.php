@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Domain\Routing\AvoidedStretch;
 use App\Domain\Routing\AvoidedStretches;
 use App\Domain\Routing\ElevationBias;
+use App\Domain\Routing\Roads;
 use App\Domain\Routing\RouteQuery;
 use App\Domain\Routing\Shape;
 use App\Domain\Routing\Sport;
@@ -324,3 +325,101 @@ it('sends no excluded points when the rider avoids nothing', function (): void {
 
     expect($payload)->not->toHaveKey('exclude_polygons');
 });
+
+function litQuery(Sport $sport, Roads $roads = Roads::Lit): RouteQuery
+{
+    return new RouteQuery(
+        sport: $sport,
+        shape: Shape::Loop,
+        distanceMetres: 10_000,
+        surface: $sport->defaultSurface(),
+        elevation: ElevationBias::Neutral,
+        startLatitude: 51.05,
+        startLongitude: 3.72,
+        preferQuiet: $roads->preferQuiet(),
+        preferLit: $roads->preferLit(),
+    );
+}
+
+it('keeps lit streets first to quiet ways with street lights on the map', function (Sport $sport): void {
+    $pedestrian = ValhallaCosting::payload(litQuery($sport), [[3.72, 51.05]])['costing_options']['pedestrian'];
+
+    expect($pedestrian['use_lit'])->toBe(ValhallaCosting::LIT_STREETS)
+        ->and($pedestrian['use_lit'])->toBe(0.75)
+        ->and($pedestrian['walkway_factor'])->toBe(0.5)
+        ->and($pedestrian['use_living_streets'])->toBe(0.9);
+})->with([
+    'run' => [Sport::Run],
+    'trail run' => [Sport::TrailRun],
+    'walk' => [Sport::Walk],
+    'hike' => [Sport::Hike],
+]);
+
+it('costs lit streets first as quiet first plus street lights', function (Sport $sport): void {
+    $lit = ValhallaCosting::payload(litQuery($sport), [[3.72, 51.05]])['costing_options']['pedestrian'];
+    $quiet = ValhallaCosting::payload(litQuery($sport, Roads::Quiet), [[3.72, 51.05]])['costing_options']['pedestrian'];
+
+    expect($quiet)->not->toHaveKey('use_lit')
+        ->and($lit)->toBe($quiet + ['use_lit' => ValhallaCosting::LIT_STREETS]);
+})->with([
+    'run' => [Sport::Run],
+    'hike' => [Sport::Hike],
+]);
+
+it('sends no street lights to a bike, which ignores them', function (Sport $sport): void {
+    $routeQuery = new RouteQuery(
+        sport: $sport,
+        shape: Shape::Loop,
+        distanceMetres: 10_000,
+        surface: $sport->defaultSurface(),
+        elevation: ElevationBias::Neutral,
+        startLatitude: 51.05,
+        startLongitude: 3.72,
+        preferQuiet: true,
+        preferLit: true,
+    );
+
+    expect(ValhallaCosting::payload($routeQuery, [[3.72, 51.05]])['costing_options']['bicycle'])->not->toHaveKey('use_lit');
+})->with([
+    'road' => [Sport::Road],
+    'gravel' => [Sport::Gravel],
+    'mountain bike' => [Sport::Mtb],
+]);
+
+it('weighs street lights within what Valhalla takes', function (): void {
+    expect(ValhallaCosting::LIT_STREETS)->toBeGreaterThan(0.0)
+        ->and(ValhallaCosting::LIT_STREETS)->toBeLessThanOrEqual(1.0)
+        ->and(ValhallaCosting::READ_LIGHTS)->toBe(1.0);
+});
+
+it('matches and snaps a line the same way with lit streets first', function (Sport $sport): void {
+    $followed = ValhallaCosting::payload(litQuery($sport), [[3.72, 51.05], [3.8, 51.1]], headings: [null, null]);
+
+    expect($followed['costing_options'])->toBe(ValhallaCosting::trace($sport)['costing_options'])
+        ->and(ValhallaCosting::trace($sport)['costing_options']['pedestrian'])->not->toHaveKey('use_lit')
+        ->and(ValhallaCosting::locate($sport, $sport->defaultSurface())['costing_options']['pedestrian'])->not->toHaveKey('use_lit');
+})->with([
+    'run' => [Sport::Run],
+    'walk' => [Sport::Walk],
+]);
+
+it('reads street lights on foot from the matching costing at full weight', function (Sport $sport): void {
+    $trace = ValhallaCosting::trace($sport);
+    $reading = ValhallaCosting::traceReadingLights($sport);
+
+    expect($reading['costing'])->toBe('pedestrian')
+        ->and($reading['costing_options'])->toBe(['pedestrian' => $trace['costing_options']['pedestrian'] + ['use_lit' => 1.0]]);
+})->with([
+    'run' => [Sport::Run],
+    'trail run' => [Sport::TrailRun],
+    'walk' => [Sport::Walk],
+    'hike' => [Sport::Hike],
+]);
+
+it('does not read street lights on a bike', function (Sport $sport): void {
+    expect(fn (): array => ValhallaCosting::traceReadingLights($sport))->toThrow(InvalidArgumentException::class);
+})->with([
+    'road' => [Sport::Road],
+    'gravel' => [Sport::Gravel],
+    'mountain bike' => [Sport::Mtb],
+]);

@@ -10,7 +10,7 @@ use OpenApi\Attributes\Schema;
 
 #[Schema(
     schema: 'SharedRoute',
-    required: ['name', 'sport', 'surface', 'elevation', 'roads', 'shape', 'distance_metres', 'ascent_metres', 'coordinates', 'gpx_url', 'fit_url', 'image_url', 'layout', 'legs', 'details'],
+    required: ['name', 'sport', 'surface', 'elevation', 'roads', 'shape', 'distance_metres', 'ascent_metres', 'coordinates', 'gpx_url', 'fit_url', 'image_url', 'layout', 'legs', 'details', 'moving_seconds'],
     properties: [
         new Property(property: 'name', type: 'string'),
         new Property(property: 'sport', type: 'string'),
@@ -26,6 +26,7 @@ use OpenApi\Attributes\Schema;
         new Property(property: 'image_url', description: 'The picture chats show for the link: the route on the map, 1200 by 630.', type: 'string'),
         new Property(property: 'layout', type: 'string', nullable: true, enum: ['loops', 'chain']),
         new Property(property: 'details', ref: '#/components/schemas/RouteDetails', description: 'The climb, surfaces, turns, and stops. Null for a multisport plan or a route saved before they were read.', nullable: true),
+        new Property(property: 'moving_seconds', description: 'How long the route takes at an easy pace for its sport, in seconds, from its length and climb. Stops are not counted. Null for a multisport plan, or when the heights are not known for the whole route.', type: 'integer', nullable: true),
         new Property(
             property: 'legs',
             description: 'The legs of a multisport plan, in order. Empty for a single sport.',
@@ -70,6 +71,7 @@ final readonly class SharedRoute
         public bool $imageDrawn = false,
         public int $riderId = 0,
         public ?string $shape = null,
+        public ?int $movingSeconds = null,
     ) {}
 
     /**
@@ -88,7 +90,8 @@ final readonly class SharedRoute
      *     image_url: string,
      *     layout: string|null,
      *     legs: list<array{discipline: string, distance_metres: int, ascent_metres: int, coordinates: list<array{0: float, 1: float}>, color: string|null, fit_url: string|null, details: array<string, mixed>|null}>,
-     *     details: array<string, mixed>|null
+     *     details: array<string, mixed>|null,
+     *     moving_seconds: int|null
      * }
      */
     public function toArray(): array
@@ -109,6 +112,7 @@ final readonly class SharedRoute
             'layout' => $this->layout,
             'legs' => $this->legs,
             'details' => $this->details,
+            'moving_seconds' => $this->movingSeconds,
         ];
     }
 }

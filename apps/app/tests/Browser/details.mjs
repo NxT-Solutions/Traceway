@@ -3,7 +3,8 @@ import { chromium } from 'playwright-core';
 import { basemapSettled, mockOutsideServers } from './mock-servers.mjs';
 
 // Walks every way a rider meets the climb chart, the surfaces, the turns,
-// and the stops: a generated loop, the next loop, a built route, a brick,
+// the stops, the time a route takes, and on foot the street lights: a
+// generated loop, the next loop, a built route, a brick,
 // an opened GPX file in all three ways, a long ride, the files that go to a
 // device, a saved route, and a shared link. Then it does the same on a
 // phone with real touches. It talks to the public routing and map servers,
@@ -185,6 +186,19 @@ async function detailsShown(page, label) {
     return text;
 }
 
+/** The daylight line's time, once the climb is in: "About 1 h 20 min at an easy pace, plus stops." */
+async function timeShown(page, label) {
+    const time = page.getByRole('region', { name: 'Daylight' }).getByText(/at an easy pace, plus stops\./);
+
+    try {
+        await time.first().waitFor({ timeout: routing });
+    } catch {
+        throw new Error(`${label}: the daylight line has no time`);
+    }
+
+    return (await time.first().innerText()).trim();
+}
+
 async function stopsShown(page, label) {
     const stops = page.locator('summary', { hasText: 'Stops on the way' });
 
@@ -280,6 +294,9 @@ try {
     let text = await detailsShown(page, 'Generated loop');
     check((await page.locator('summary', { hasText: 'Turns (' }).count()) === 1, 'A generated loop has no turn list');
     step(`desktop: a generated loop shows its climb (${/(\d+) m\s*up/.exec(text)?.[1]} m), surfaces, and turns`);
+    const rideTime = await timeShown(page, 'Generated loop');
+    check(!/Street lights/.test(text), 'A road ride shows a street-light line');
+    step(`desktop: the ride says "${rideTime}", and has no street-light line`);
     const loopStops = await stopsShown(page, 'Generated loop');
 
     if (loopStops) {
@@ -504,6 +521,23 @@ try {
     const sharedGpx = (await downloaded(page, () => page.getByRole('link', { name: 'GPX', exact: true }).click())).toString('utf8');
     check(sharedGpx.includes('<ele>'), 'The shared GPX has no heights');
     step('desktop: the shared link shows the chart, and its FIT and GPX carry heights and course points');
+
+    // On foot the details read the street lights from the same match.
+    await page.goto(`${base}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.locator('.maplibregl-canvas').waitFor();
+    await page.evaluate(() => {
+        const key = Object.keys(localStorage).find((name) => /^traceway\.planner\.v1\.\d+$/.test(name));
+        const saved = JSON.parse(localStorage.getItem(key) ?? '{}');
+        localStorage.setItem(key, JSON.stringify({ ...saved, distanceKm: 8, sport: 'run', surface: 'paved', roads: 'quiet', routes: [], routeIndex: 0 }));
+    });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByRole('tab', { name: 'Generate' }).click();
+    await page.locator('button.fill').click();
+    text = await detailsShown(page, 'Run');
+    const runTime = await timeShown(page, 'Run');
+    const lights = /Street lights: at least \d+\.\d km of \d+\.\d km\./.exec(text)?.[0];
+    check(lights !== undefined, `A run shows no street lights: ${text.replace(/\s+/g, ' ').slice(0, 200)}`);
+    step(`desktop: a run says "${runTime}" and "${lights}"`);
 
     settle();
     await desktop.close();

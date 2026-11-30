@@ -76,6 +76,8 @@ final readonly class RouteDetailer implements RouteDetailsSource
             cues: $this->cues($roadDescription->cues, LineDistance::of($line)),
             stops: [],
             complete: $roadDescription->complete,
+            streetLights: $roadDescription->streetLights,
+            streetLightsUnproven: $roadDescription->streetLightsUnproven,
         );
     }
 

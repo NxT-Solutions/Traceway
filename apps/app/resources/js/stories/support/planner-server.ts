@@ -14,6 +14,7 @@ import {
     libraryRoutes,
     loopFrom,
     metres,
+    movingSeconds,
     places,
     previewOf,
     routeServices,
@@ -642,7 +643,8 @@ export function plannerServer(options: Options = {}): PlannerServer {
             });
         }),
 
-        // RouteDetailsController (RouteDetailsResponse): the climb, surfaces and turns. Stops come apart.
+        // RouteDetailsController (PlannedRouteDetailsResponse): the climb, surfaces, turns, street lights on foot,
+        // and the time at an easy pace. Stops come apart.
         http.post('/routes/details', async ({ request }) => {
             const body = await read(request);
             const line = coordinatesOf(body.coordinates);
@@ -652,7 +654,10 @@ export function plannerServer(options: Options = {}): PlannerServer {
                       'The coordinates field must have at least 2 items.',
                       'coordinates',
                   )
-                : HttpResponse.json(detailsAlong(line));
+                : HttpResponse.json({
+                      ...detailsAlong(line, text(body.sport, 'road')),
+                      moving_seconds: movingSeconds,
+                  });
         }),
 
         // RouteStopsController: water, toilets and cafés along the line.
@@ -839,16 +844,26 @@ export function plannerServer(options: Options = {}): PlannerServer {
                     route.legs.length === 0
                         ? route.coordinates
                         : (legLines[route.id]?.[leg - 1] ?? []);
+                const sport =
+                    route.legs.length === 0
+                        ? route.sport
+                        : (route.legs[leg - 1]?.discipline ?? 'road');
 
-                return HttpResponse.json({
-                    details:
-                        line.length < 2
-                            ? null
-                            : {
-                                  ...detailsAlong(line),
+                // The time is for a single sport's whole route, never a leg's.
+                return HttpResponse.json(
+                    line.length < 2
+                        ? { details: null, moving_seconds: null }
+                        : {
+                              details: {
+                                  ...detailsAlong(line, sport),
                                   stops: stopsAlong(line),
                               },
-                });
+                              moving_seconds:
+                                  route.legs.length === 0
+                                      ? movingSeconds
+                                      : null,
+                          },
+                );
             },
         ),
 
