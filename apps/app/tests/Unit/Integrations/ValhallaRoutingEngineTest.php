@@ -14,6 +14,7 @@ use App\Domain\Routing\RouteQuery;
 use App\Domain\Routing\Shape;
 use App\Domain\Routing\Sport;
 use App\Domain\Routing\Surface;
+use App\Domain\Routing\ValhallaCosting;
 use App\Integrations\Valhalla\Polyline;
 use App\Integrations\Valhalla\Requests\RouteRequest;
 use App\Integrations\Valhalla\Requests\TraceRouteRequest;
@@ -540,4 +541,89 @@ it('leaves the avoided stretches out of a built route', function (): void {
     new ValhallaRoutingEngine($connector)->trace($routeQuery, [[3.72, 51.05], [3.73, 51.055], [3.74, 51.06]]);
 
     expect($mock->getLastPendingRequest()?->body()?->all()['exclude_polygons'] ?? null)->toBe([AvoidedStretches::band($routeQuery->avoid[0])]);
+});
+
+/**
+ * A server that answers each request with the straight line through its points, and keeps the bodies it was sent.
+ *
+ * @param  list<array<string, mixed>>  $bodies
+ */
+function echoingLines(array &$bodies): ValhallaConnector
+{
+    $connector = new ValhallaConnector('https://valhalla.test');
+    $connector->withMockClient(new MockClient([
+        RouteRequest::class => function (PendingRequest $pendingRequest) use (&$bodies): MockResponse {
+            /** @var array{locations: list<array{lon: float, lat: float}>} $body */
+            $body = $pendingRequest->body()?->all();
+            $bodies[] = $body;
+            $line = array_map(fn (array $location): array => [$location['lon'], $location['lat']], $body['locations']);
+
+            return MockResponse::make(['trip' => ['summary' => ['length' => Distance::along($line) / 1000], 'legs' => [['shape' => Polyline::encode($line)]]]], 200);
+        },
+    ]));
+
+    return $connector;
+}
+
+function litRun(Shape $shape = Shape::PointToPoint, int $distanceMetres = 5_000): RouteQuery
+{
+    return new RouteQuery(
+        sport: Sport::Run,
+        shape: $shape,
+        distanceMetres: $distanceMetres,
+        surface: Surface::Paved,
+        elevation: ElevationBias::Neutral,
+        startLatitude: 51.0,
+        startLongitude: 4.0,
+        preferQuiet: true,
+        preferLit: true,
+    );
+}
+
+it('keeps lit streets first on a built route, in every piece of a long one', function (): void {
+    $bodies = [];
+    $points = [];
+
+    for ($index = 0; $index < 8; $index++) {
+        $points[] = [4.0 + $index * 0.01, 51.0];
+    }
+
+    new ValhallaRoutingEngine(echoingLines($bodies), maxRequestPoints: 3)->trace(litRun(), $points);
+
+    expect(count($bodies))->toBeGreaterThan(1);
+
+    foreach ($bodies as $body) {
+        expect($body['costing_options']['pedestrian']['use_lit'] ?? null)->toBe(ValhallaCosting::LIT_STREETS)
+            ->and($body['costing_options']['pedestrian']['walkway_factor'] ?? null)->toBe(0.5);
+    }
+});
+
+it('keeps lit streets first in every piece of a loop longer than one request', function (): void {
+    $bodies = [];
+
+    $routes = new ValhallaRoutingEngine(echoingLines($bodies), maxRequestMetres: 5_000)->candidates(litRun(Shape::Loop, 20_000));
+
+    expect($routes)->not->toBeEmpty()
+        ->and(count($bodies))->toBeGreaterThan(6);
+
+    foreach ($bodies as $body) {
+        expect($body['costing_options']['pedestrian']['use_lit'] ?? null)->toBe(ValhallaCosting::LIT_STREETS);
+    }
+});
+
+it('follows a line on its own roads, with no street lights to pull it off', function (): void {
+    $bodies = [];
+    $points = [
+        new FollowPoint([4.0, 51.0], 90),
+        new FollowPoint([4.01, 51.0], 90),
+        new FollowPoint([4.02, 51.0]),
+    ];
+
+    new ValhallaRoutingEngine(echoingLines($bodies))->follow(litRun(), $points);
+
+    expect($bodies)->not->toBeEmpty();
+
+    foreach ($bodies as $body) {
+        expect($body['costing_options'] ?? null)->toBe(ValhallaCosting::trace(Sport::Run)['costing_options']);
+    }
 });

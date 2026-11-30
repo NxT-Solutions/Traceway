@@ -50,8 +50,8 @@ When someone asks, in their own words, for:
 - Account: a free account is needed to plan and save routes. A shared route opens from its link without one.
 - Where: anywhere with roads and paths on OpenStreetMap. Made in ${publisher.locality}, Belgium, by ${publisher.name}.
 - Language: English. Distances in kilometres.
-- Choices: a loop or an out-and-back, 5 to 200 km in the planner. Hills: Flat keeps the climbing down for every sport, and Hilly stops avoiding it. Surface (paved or dirt) and Roads (quiet first) steer bikes; on foot, the loop does not steer away from busy roads.
-- On the map before you go: metres up and down, the steep parts, the kilometres on paved, gravel, and dirt, and the water, toilets, and cafés along the way.
+- Choices: a loop or an out-and-back, 5 to 200 km in the planner. Hills: Flat keeps the climbing down for every sport, and Hilly stops avoiding it. Surface (paved or dirt) and Roads (quiet first) steer bikes; on foot, the loop does not steer away from busy roads, and Roads can ask for lit streets first (streets with street lights on the map).
+- On the map before you go: metres up and down, the steep parts, the kilometres on paved, gravel, and dirt, the water, toilets, and cafés along the way, how many kilometres have street lights on the map (on foot), and about how long the route takes at an easy pace, with the latest time to start to be back before sunset.
 - Onto a device: the ${name} app for Garmin, free in the Connect IQ store (${garminApp}) and paired once with a code; Send to device as a FIT or GPX file; or a connected Wahoo or Ride with GPS account.
 - Privacy: saved routes are never listed for other riders. A shared route opens only from its link, does not show who planned it, and search engines are asked not to list it.
 - Not included: routing a swim (the rider draws it), live tracking, and anything social.

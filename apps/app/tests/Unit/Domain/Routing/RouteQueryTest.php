@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
+use App\Domain\Routing\AvoidedStretch;
 use App\Domain\Routing\ElevationBias;
+use App\Domain\Routing\LengthBias;
 use App\Domain\Routing\RouteQuery;
 use App\Domain\Routing\Shape;
 use App\Domain\Routing\Sport;
@@ -109,3 +111,85 @@ it('rejects a via point that is only half set or off the map', function (?float 
     'longitude high' => [51.0, 180.1],
     'longitude low' => [51.0, -180.1],
 ]);
+
+it('plans without lit streets unless asked', function (): void {
+    expect(query()->preferLit)->toBeFalse()
+        ->and(new RouteQuery(Sport::Run, Shape::Loop, 10_000, Surface::Paved, ElevationBias::Neutral, 51.05, 3.72, preferQuiet: true, preferLit: true)->preferLit)->toBeTrue();
+});
+
+/**
+ * A plan with every field away from its default, so a copy that drops one shows.
+ */
+function everyFieldSet(): RouteQuery
+{
+    return new RouteQuery(
+        sport: Sport::Run,
+        shape: Shape::Loop,
+        distanceMetres: 12_000,
+        surface: Surface::Dirt,
+        elevation: ElevationBias::Maximize,
+        startLatitude: 51.05,
+        startLongitude: 3.72,
+        viaLatitude: 51.07,
+        viaLongitude: 3.75,
+        preferQuiet: true,
+        avoid: [new AvoidedStretch('bosweg', 51.0501, 3.7222, [[3.72, 51.0501], [3.724, 51.0501]])],
+        lengthBias: LengthBias::AtMost,
+        turnDegrees: 40,
+        preferLit: true,
+    );
+}
+
+/**
+ * @return array<string, ReflectionParameter>
+ */
+function routeQueryParameters(): array
+{
+    $parameters = [];
+
+    foreach (new ReflectionMethod(RouteQuery::class, '__construct')->getParameters() as $parameter) {
+        $parameters[$parameter->getName()] = $parameter;
+    }
+
+    return $parameters;
+}
+
+it('has the fields its copies know about', function (): void {
+    // A new field must be copied by withAvoid() and asPointToPoint(). Add it
+    // to both, then here.
+    expect(array_keys(routeQueryParameters()))->toBe([
+        'sport', 'shape', 'distanceMetres', 'surface', 'elevation', 'startLatitude', 'startLongitude',
+        'viaLatitude', 'viaLongitude', 'preferQuiet', 'avoid', 'lengthBias', 'turnDegrees', 'preferLit',
+    ]);
+
+    $original = everyFieldSet();
+
+    foreach (routeQueryParameters() as $name => $parameter) {
+        if ($parameter->isDefaultValueAvailable()) {
+            expect($original->{$name})->not->toBe($parameter->getDefaultValue(), $name.' is left at its default');
+        }
+    }
+});
+
+it('keeps every field but the skipped stretches when it skips more', function (): void {
+    $original = everyFieldSet();
+    $avoid = [new AvoidedStretch('dijk', 51.06, 3.73, [[3.73, 51.059], [3.73, 51.061]])];
+    $copy = $original->withAvoid($avoid);
+
+    foreach (array_keys(routeQueryParameters()) as $name) {
+        expect($copy->{$name})->toBe($name === 'avoid' ? $avoid : $original->{$name}, $name);
+    }
+});
+
+it("keeps the rider's roads when it asks for a line from point to point", function (): void {
+    $original = everyFieldSet();
+    $copy = $original->asPointToPoint();
+    $reset = ['shape' => Shape::PointToPoint, 'viaLatitude' => null, 'viaLongitude' => null, 'lengthBias' => LengthBias::Closest, 'turnDegrees' => 0];
+
+    foreach (array_keys(routeQueryParameters()) as $name) {
+        expect($copy->{$name})->toBe(array_key_exists($name, $reset) ? $reset[$name] : $original->{$name}, $name);
+    }
+
+    expect($copy->preferLit)->toBeTrue()
+        ->and($copy->preferQuiet)->toBeTrue();
+});

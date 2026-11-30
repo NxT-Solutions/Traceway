@@ -4,14 +4,25 @@ declare(strict_types=1);
 
 namespace App\Domain\Routing;
 
+use InvalidArgumentException;
+
 /**
  * Turns the rider's filters into Valhalla costing options.
- * Sport, surface, hills, and Quiet first each change which roads are chosen.
+ * Sport, surface, hills, Quiet first and Lit streets first each change which
+ * roads are chosen. Lit streets first is on foot only: Valhalla's bicycle
+ * costing ignores use_lit. A way with no lit tag counts as having no street
+ * lights, since Valhalla cannot tell it from one mapped as dark.
  */
 final class ValhallaCosting
 {
     /** How far a followed line may turn from its heading at a point. */
     public const int FOLLOW_HEADING_TOLERANCE = 45;
+
+    /** Pedestrian use_lit for Lit streets first: a way with no lit tag costs 5 times as much. */
+    public const float LIT_STREETS = 0.75;
+
+    /** use_lit on the match that reads street lights: a way with no lit tag costs 8 times as much. */
+    public const float READ_LIGHTS = 1.0;
 
     /**
      * @param  list<array{0: float, 1: float}>  $waypoints
@@ -132,6 +143,10 @@ final class ValhallaCosting
      * - Quiet first makes walkways and living streets cheaper. A walkway is a
      *   footway, or a sidewalk mapped as its own way: Valhalla cannot tell
      *   them apart. A living street is one where walkers have right of way.
+     * - Lit streets first is Quiet first plus use_lit, so a way with street
+     *   lights on the map costs less. A way with no lit tag counts as unlit,
+     *   and most park paths have none, so the route can be longer. Only the
+     *   pedestrian costing reads it.
      * - The surface sets tracks, which are mostly unpaved: Paved leaves them
      *   alone, Any makes them a little cheaper, and Dirt as cheap as Valhalla
      *   allows (a factor of 0.8). Dirt makes walkways cheaper too, since in a
@@ -145,8 +160,7 @@ final class ValhallaCosting
     private static function pedestrian(RouteQuery $routeQuery, float $useHills): array
     {
         $quiet = $routeQuery->preferQuiet;
-
-        return [
+        $options = [
             'walking_speed' => self::walkingSpeed($routeQuery->sport),
             'use_hills' => $useHills,
             'walkway_factor' => $quiet || $routeQuery->surface === Surface::Dirt ? 0.5 : 1.0,
@@ -158,6 +172,36 @@ final class ValhallaCosting
             },
             'use_living_streets' => $quiet ? 0.9 : 0.6,
             'max_hiking_difficulty' => self::hikingDifficulty($routeQuery->sport),
+        ];
+
+        if ($routeQuery->preferLit) {
+            $options['use_lit'] = self::LIT_STREETS;
+        }
+
+        return $options;
+    }
+
+    /**
+     * The costing that matches a line on foot and reads its street lights.
+     * use_lit at 1 makes a way with no lit tag cost 8 times as much and
+     * leaves the time alone, so each way's cost against its time tells
+     * whether it has street lights on the map. A bike cannot be read this
+     * way, since bicycle costing ignores use_lit.
+     *
+     * @return array{costing: string, costing_options: array<string, array<string, float|int|string>>}
+     */
+    public static function traceReadingLights(Sport $sport): array
+    {
+        if (! $sport->onFoot()) {
+            throw new InvalidArgumentException('Street lights are read on foot only.');
+        }
+
+        $costing = self::trace($sport);
+        $pedestrian = $costing['costing_options']['pedestrian'] ?? [];
+
+        return [
+            'costing' => $costing['costing'],
+            'costing_options' => ['pedestrian' => $pedestrian + ['use_lit' => self::READ_LIGHTS]],
         ];
     }
 

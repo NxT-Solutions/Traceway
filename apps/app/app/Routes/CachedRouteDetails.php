@@ -16,7 +16,10 @@ use ValueError;
  * Remembers the details of a line for an hour. The planner reads them when
  * the line is drawn, and saving the same line straight after reads them
  * again. Details with a part missing, and stops the finder did not answer
- * for, are not kept, so the next read tries again.
+ * for, are not kept, so the next read tries again. Nor are the details of a
+ * line on foot whose street lights wait on the server's proof, as after a
+ * deploy clears the cache: once another line proves the server, the next
+ * read gets them.
  */
 final readonly class CachedRouteDetails implements RouteDetailsSource
 {
@@ -40,7 +43,8 @@ final readonly class CachedRouteDetails implements RouteDetailsSource
 
     public function road(Sport $sport, array $line): RouteDetails
     {
-        $key = $this->key('road', $sport, $line);
+        // v2 adds the street lights on foot, so a line read before is read again.
+        $key = $this->key('road:v2', $sport, $line);
         $cached = $this->repository->get($key);
 
         if (is_array($cached)) {
@@ -53,7 +57,7 @@ final readonly class CachedRouteDetails implements RouteDetailsSource
 
         $routeDetails = $this->routeDetailsSource->road($sport, $line);
 
-        if ($routeDetails->complete) {
+        if ($routeDetails->complete && ! $routeDetails->streetLightsUnproven) {
             $this->repository->put($key, $routeDetails->toArray(), self::SECONDS);
         }
 

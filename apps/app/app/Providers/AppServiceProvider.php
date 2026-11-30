@@ -205,6 +205,7 @@ use App\Routes\CachedMapServerPace;
 use App\Routes\CachedPlaceNamer;
 use App\Routes\CachedPlaceSearch;
 use App\Routes\CachedRouteDetails;
+use App\Routes\CachedStreetLightProof;
 use App\Routes\PacedPlaceFinder;
 use App\Routes\PlaceSearchPace;
 use App\Routes\RelaxedPlaceSearch;
@@ -371,13 +372,20 @@ class AppServiceProvider extends ServiceProvider
 
         $this->app->bind(function (): RouteDetailsSource {
             $tiles = config('services.openfreemap.url');
+            $valhallaConnector = $this->app->make(ValhallaConnector::class);
+            $repository = $this->app->make(CacheRepository::class);
 
             return new CachedRouteDetails(
                 new RouteDetailer(
-                    new ValhallaRoadDescriber($this->app->make(ValhallaConnector::class)),
+                    new ValhallaRoadDescriber(
+                        $valhallaConnector,
+                        streetLights: config()->boolean('services.valhalla.street_lights', default: true),
+                        // Keyed by the address the connector sends to, so each server proves its own.
+                        streetLightProof: new CachedStreetLightProof($repository, $valhallaConnector->resolveBaseUrl()),
+                    ),
                     new OpenFreeMapStopFinder(new OpenFreeMapConnector(is_string($tiles) && $tiles !== '' ? $tiles : 'https://tiles.openfreemap.org')),
                 ),
-                $this->app->make(CacheRepository::class),
+                $repository,
             );
         });
 

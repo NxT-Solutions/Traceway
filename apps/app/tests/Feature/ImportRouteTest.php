@@ -213,3 +213,50 @@ it('rides a file again with an engine that also follows lines, as Valhalla does'
         ->assertOk()
         ->assertJsonPath('coordinates.0', [4.03, 51.02]);
 });
+
+it('rides a file again on lit streets first, on foot only', function (string $sport, bool $lit): void {
+    $routingEngine = new class implements RoutingEngine
+    {
+        /** @var list<RouteQuery> */
+        public array $asked = [];
+
+        public function route(RouteQuery $routeQuery): GeneratedRoute
+        {
+            throw new LogicException('Not used.');
+        }
+
+        public function candidates(RouteQuery $routeQuery): array
+        {
+            throw new LogicException('Not used.');
+        }
+
+        public function trace(RouteQuery $routeQuery, array $waypoints): GeneratedRoute
+        {
+            $this->asked[] = $routeQuery;
+
+            return new GeneratedRoute($routeQuery, $waypoints, 3_000, 0);
+        }
+
+        public function closeLoop(RouteQuery $routeQuery, array $ridden, array $from, array $to): GeneratedRoute
+        {
+            $this->asked[] = $routeQuery;
+
+            return new GeneratedRoute($routeQuery, [$from, $to], 2_000, 0);
+        }
+    };
+    $this->app->instance(RoutingEngine::class, $routingEngine);
+
+    $this->actingAs(User::factory()->create())
+        ->postJson(route('routes.import.redo'), [...redoPayload('from_start'), 'sport' => $sport, 'roads' => 'lit', 'latitude' => 51.02, 'longitude' => 4.03])
+        ->assertOk();
+
+    expect(count($routingEngine->asked))->toBeGreaterThan(1);
+
+    foreach ($routingEngine->asked as $routeQuery) {
+        expect($routeQuery->preferQuiet)->toBeTrue()
+            ->and($routeQuery->preferLit)->toBe($lit);
+    }
+})->with([
+    'a walk' => ['walk', true],
+    'a road ride' => ['road', false],
+]);

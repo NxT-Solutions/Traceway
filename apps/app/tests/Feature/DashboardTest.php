@@ -99,4 +99,25 @@ final class DashboardTest extends TestCase
             ['id' => $user->id, 'hash' => sha1($user->email)],
         ))->assertRedirect($town);
     }
+
+    public function test_the_planner_offers_lit_streets_first_while_street_lights_are_on(): void
+    {
+        $this->actingAs(User::factory()->create());
+
+        $this->get(route('dashboard'))->assertInertia(fn (Assert $assert): Assert => $assert
+            ->component('dashboard')
+            ->where('litStreets', expected: true)
+        );
+    }
+
+    public function test_the_planner_hides_lit_streets_first_while_street_lights_are_switched_off(): void
+    {
+        config()->set('services.valhalla.street_lights', value: false);
+        $this->actingAs(User::factory()->create());
+
+        $this->get(route('dashboard'))->assertInertia(fn (Assert $assert): Assert => $assert
+            ->component('dashboard')
+            ->where('litStreets', expected: false)
+        );
+    }
 }

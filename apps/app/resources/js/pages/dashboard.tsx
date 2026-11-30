@@ -25,6 +25,7 @@ import {
 import { flushSync } from 'react-dom';
 import FinishTourController from '@/actions/App/Http/Controllers/FinishTourController';
 import { AvoidedRoads } from '@/components/avoided-roads';
+import { DaylightLine } from '@/components/daylight-line';
 import { MapSearch, type SearchAction } from '@/components/map-search';
 import { MapTapCard, type TapAction } from '@/components/map-tap-card';
 import { MultisportIcon } from '@/components/multisport-icon';
@@ -37,6 +38,7 @@ import {
 import {
     RouteCues,
     RouteProfile,
+    StreetLightsLine,
     SurfaceBar,
 } from '@/components/route-details';
 import { type PlayerLine, RoutePlayer } from '@/components/route-player';
@@ -60,6 +62,7 @@ import {
     roadAt,
     roadName,
 } from '@/lib/avoided-roads';
+import { endsAway, isFootSport } from '@/lib/daylight';
 import {
     darkMapStyle,
     lightMapStyle,
@@ -118,8 +121,10 @@ import {
     fetchDetails,
     fetchStops,
     markChosen,
+    type PlannedRouteDetails,
     pointAlong,
     type RouteDetails,
+    readMovingSeconds,
     routeGpx,
     type Stop,
     syncDetailLayers,
@@ -168,6 +173,8 @@ type Preview = {
     /** A built route drawn along the roads, and whether it came home: so a change knows what it changes. */
     followed?: boolean;
     finished?: boolean;
+    /** The line of a GPX file the rider opened, which Draw does not plan again. */
+    fromFile?: boolean;
 };
 
 type BuildPoint = {
@@ -176,6 +183,8 @@ type BuildPoint = {
     latitude: number;
     name: string;
 };
+
+type RoadsChoice = 'quiet' | 'any' | 'lit';
 
 const roadsOptions = [
     {
@@ -191,7 +200,23 @@ const roadsOptions = [
         copy: 'Roads count for more. On Dirt this changes nothing.',
         footCopy: 'No extra pull onto walkways or quiet streets.',
     },
-] as const;
+    // Only for a run, walk, or hike of one sport, while street lights are
+    // switched on (Roads::for): on a bike it is Quiet first.
+    {
+        value: 'lit',
+        label: 'Lit streets first',
+        copy: '',
+        footCopy:
+            'Streets with street lights on the map first, for after dark. Fewer park paths, and the route can be longer.',
+        footOnly: true,
+    },
+] as const satisfies readonly {
+    value: RoadsChoice;
+    label: string;
+    copy: string;
+    footCopy: string;
+    footOnly?: true;
+}[];
 
 const importModes = [
     {
@@ -1691,6 +1716,7 @@ export default function Dashboard() {
         showTour,
         avoided: avoidedAtFirst,
         near,
+        litStreets,
     } = usePage<{
         auth: { user: { id: number; name: string } };
         serviceNotice?: ServiceNoticeProps | null;
@@ -1704,7 +1730,10 @@ export default function Dashboard() {
         avoided?: AvoidedRoad[];
         /** A town typed on the home page, searched once on arrival. */
         near?: string | null;
+        /** False while street lights are switched off on the server: no Lit streets first. */
+        litStreets?: boolean;
     }>().props;
+    const litStreetsOn = litStreets !== false;
     // A notice, or a map server going down or coming back, reaches a rider
     // who keeps the planner open.
     usePoll(300_000, { only: ['serviceNotice', 'routingDown'] });
@@ -1724,8 +1753,14 @@ export default function Dashboard() {
     );
     const [elevation, setElevation] = useState(saved?.elevation ?? 'neutral');
     const [shape, setShape] = useState(saved?.shape ?? 'loop');
-    const [roads, setRoads] = useState<'quiet' | 'any'>(
-        saved?.roads === 'any' ? 'any' : 'quiet',
+    // Lit streets first comes back only for a sport on foot, and only while
+    // street lights are on: otherwise it is Quiet first, as on the server.
+    const [roads, setRoads] = useState<RoadsChoice>(
+        saved?.roads === 'any'
+            ? 'any'
+            : saved?.roads === 'lit' && isFootSport(saved.sport) && litStreetsOn
+              ? 'lit'
+              : 'quiet',
     );
     const [mode, setMode] = useState<'generate' | 'build' | 'multisport'>(
         'generate',
@@ -2226,7 +2261,13 @@ export default function Dashboard() {
         };
     }, [sheet]);
     const [sportQuery, setSportQuery] = useState('');
-    const [routes, setRoutes] = useState<Preview[]>(saved?.routes ?? []);
+    // A draft whose name still comes from a file still shows the file's line. Drafts kept before lines were marked
+    // as a file's are marked here, so the nudge does not swap the rider's file for new loops.
+    const [routes, setRoutes] = useState<Preview[]>(() =>
+        (saved?.routes ?? []).map((line) =>
+            saved?.nameFrom === 'file' ? { ...line, fromFile: true } : line,
+        ),
+    );
     const [routeIndex, setRouteIndex] = useState(saved?.routeIndex ?? 0);
     const [via, setVia] = useState<Coordinate | null>(saved?.via ?? null);
     const [placingVia, setPlacingVia] = useState(false);
@@ -2279,7 +2320,14 @@ export default function Dashboard() {
             syncAvoided(map, avoided, crossing);
         }
     }, [avoided, crossing]);
-    const [roadDetails, setRoadDetails] = useState<RouteDetails | null>(null);
+    const [roadDetails, setRoadDetails] = useState<PlannedRouteDetails | null>(
+        null,
+    );
+    // The line whose details last came back or failed: the time at an easy
+    // pace belongs to that line, so it waits while the next one loads.
+    const [detailsSettledLine, setDetailsSettledLine] = useState<
+        Coordinate[] | null
+    >(null);
     const [stops, setStops] = useState<Stop[]>([]);
     const details = useMemo(
         () => (roadDetails === null ? null : { ...roadDetails, stops }),
@@ -2324,6 +2372,25 @@ export default function Dashboard() {
         ? (detailPlanLeg?.coordinates ?? null)
         : (preview?.coordinates ?? null);
     const detailSport = detailPlanLeg?.discipline ?? sport;
+    // The time at an easy pace comes with the climb of the line shown: while
+    // the next line's details load, it waits, and with no climb there is none.
+    const detailsSettled =
+        detailLine !== null && detailsSettledLine === detailLine;
+    const movingSeconds = detailsSettled
+        ? readMovingSeconds(roadDetails)
+        : null;
+    const daylightTime = detailsSettled
+        ? movingSeconds !== null
+            ? 'ready'
+            : 'failed'
+        : 'loading';
+    // The sun is read where a single route ends, or at a multisport start.
+    const daylightAt: Coordinate | null =
+        shown === null
+            ? null
+            : multisport
+              ? [longitude, latitude]
+              : (shown.coordinates.at(-1) ?? null);
     const ascentMetres =
         details?.ascent_metres ?? (shown === null ? 0 : shown.ascent_metres);
     const importInputRef = useRef<HTMLInputElement>(null);
@@ -3065,7 +3132,10 @@ export default function Dashboard() {
     }, [preview, routes, routeIndex, multisport, plan, swim, mapColours]);
 
     useEffect(() => {
+        // The time goes with the details: asked again, even for the same
+        // line, it waits for the answer rather than saying it did not load.
         setRoadDetails(null);
+        setDetailsSettledLine(null);
         setStops([]);
 
         if (detailLine === null || detailLine.length < 2) {
@@ -3080,10 +3150,12 @@ export default function Dashboard() {
             fetchDetails(detailSport, detailLine, controller.signal)
                 .then((found) => {
                     setRoadDetails(found);
+                    setDetailsSettledLine(detailLine);
                     setDetailsLoading(false);
                 })
                 .catch(() => {
                     if (!controller.signal.aborted) {
+                        setDetailsSettledLine(detailLine);
                         setDetailsLoading(false);
                     }
                 });
@@ -3590,7 +3662,7 @@ export default function Dashboard() {
         lengthBias?: string;
         shape?: string;
         via?: Coordinate | null;
-        roads?: 'quiet' | 'any';
+        roads?: RoadsChoice;
         turn?: number;
     }): Promise<void> {
         setRouteSaved(false);
@@ -3858,7 +3930,7 @@ export default function Dashboard() {
         }
 
         const line = body as Preview;
-        setRoutes([line]);
+        setRoutes([{ ...line, fromFile: true }]);
         setRouteIndex(0);
         nameRoute(imported.name.slice(0, 80), 'file');
         setMessage(
@@ -4186,7 +4258,7 @@ export default function Dashboard() {
         sport?: string;
         surface?: string;
         elevation?: string;
-        roads?: 'quiet' | 'any';
+        roads?: RoadsChoice;
         distanceKm?: number;
         points?: BuildPoint[];
     }): Promise<void> {
@@ -5170,8 +5242,15 @@ export default function Dashboard() {
             return null;
         }
 
+        // A file's line bent around a via is still the file's line.
         setRoutes((current) =>
-            current.map((line, at) => (at === index ? answer.route : line)),
+            current.map((line, at) =>
+                at !== index
+                    ? line
+                    : line.fromFile === true
+                      ? { ...answer.route, fromFile: true }
+                      : answer.route,
+            ),
         );
         setMessage(
             'Only the roads around it changed. The rest of the loop stays.',
@@ -6138,7 +6217,7 @@ export default function Dashboard() {
         lengthBias?: string;
         shape?: string;
         via?: Coordinate | null;
-        roads?: 'quiet' | 'any';
+        roads?: RoadsChoice;
     }): void {
         if (mode === 'build') {
             if (buildPoints.length > 0) {
@@ -6176,8 +6255,45 @@ export default function Dashboard() {
             setSurface(nextSurface);
         }
 
+        // Lit streets first is for runs, walks, and hikes: a bike takes
+        // Quiet first instead, as the server would.
+        const nextRoads =
+            roads === 'lit' && !isFootSport(value) ? 'quiet' : undefined;
+
+        if (nextRoads !== undefined) {
+            setRoads(nextRoads);
+        }
+
         setSheet(null);
-        redraw({ sport: value, surface: nextSurface });
+        redraw({ sport: value, surface: nextSurface, roads: nextRoads });
+    }
+
+    /**
+     * Roads from the sheet, or Lit streets first from the nudge under the
+     * daylight line. A drawn route is drawn again with it.
+     */
+    function chooseRoads(value: RoadsChoice): void {
+        if (multisport) {
+            // A leg has no Lit streets first: the sheet does not offer it.
+            updateLeg({ roads: value === 'lit' ? 'quiet' : value });
+
+            return;
+        }
+
+        setRoads(value);
+        setSheet(null);
+
+        if (mode === 'build') {
+            if (buildPoints.length > 0) {
+                void drawBuild({ roads: value });
+            }
+
+            return;
+        }
+
+        if (routes.length > 0) {
+            void generate({ roads: value });
+        }
     }
 
     function chooseSurface(value: string): void {
@@ -7535,6 +7651,37 @@ export default function Dashboard() {
                                               : 'Set your ask, then draw.'}
                                     </span>
                                 </div>
+                                {shown !== null && daylightAt !== null ? (
+                                    <DaylightLine
+                                        at={daylightAt}
+                                        movingSeconds={movingSeconds}
+                                        time={daylightTime}
+                                        endsAway={
+                                            !multisport &&
+                                            endsAway(shown.coordinates)
+                                        }
+                                        onFoot={isFootSport(sport)}
+                                        sunOnly={multisport}
+                                        onUseLit={
+                                            // Only for a line Lit streets first draws again:
+                                            // not a file's line, which it would swap for new
+                                            // loops, nor a Build line that skips the roads.
+                                            !multisport &&
+                                            isFootSport(sport) &&
+                                            roads !== 'lit' &&
+                                            litStreetsOn &&
+                                            preview?.fromFile !== true &&
+                                            (mode === 'build'
+                                                ? buildPoints.length > 0 &&
+                                                  followRoads &&
+                                                  preview?.followed !== false
+                                                : routes.length > 0)
+                                                ? () => chooseRoads('lit')
+                                                : undefined
+                                        }
+                                        busy={busy}
+                                    />
+                                ) : null}
                                 {multisport && plan !== null ? (
                                     <ol className="leg-list">
                                         {plan.legs.map((leg, index) => (
@@ -7654,6 +7801,19 @@ export default function Dashboard() {
                                             }
                                         />
                                         <SurfaceBar details={details} />
+                                        <StreetLightsLine
+                                            details={details}
+                                            totalMetres={
+                                                detailPlanLeg?.distance_metres ??
+                                                shown?.distance_metres ??
+                                                0
+                                            }
+                                            litChosen={
+                                                !multisport &&
+                                                roads === 'lit' &&
+                                                isFootSport(sport)
+                                            }
+                                        />
                                         <RouteCues
                                             details={details}
                                             onFocusPoint={showOnMap}
@@ -7983,40 +8143,27 @@ export default function Dashboard() {
                         <SheetTitle className="pr-6">Roads</SheetTitle>
                     </SheetHeader>
                     <ChoiceList label="Roads">
-                        {roadsOptions.map((option) => (
-                            <RadioRow
-                                key={option.value}
-                                label={option.label}
-                                copy={
-                                    sheetOnFoot ? option.footCopy : option.copy
-                                }
-                                selected={sheetRoads === option.value}
-                                onSelect={() => {
-                                    if (multisport) {
-                                        updateLeg({ roads: option.value });
-
-                                        return;
+                        {roadsOptions
+                            .filter(
+                                (option) =>
+                                    !('footOnly' in option) ||
+                                    (sheetOnFoot &&
+                                        !multisport &&
+                                        litStreetsOn),
+                            )
+                            .map((option) => (
+                                <RadioRow
+                                    key={option.value}
+                                    label={option.label}
+                                    copy={
+                                        sheetOnFoot
+                                            ? option.footCopy
+                                            : option.copy
                                     }
-
-                                    setRoads(option.value);
-                                    setSheet(null);
-
-                                    if (mode === 'build') {
-                                        if (buildPoints.length > 0) {
-                                            void drawBuild({
-                                                roads: option.value,
-                                            });
-                                        }
-
-                                        return;
-                                    }
-
-                                    if (routes.length > 0) {
-                                        void generate({ roads: option.value });
-                                    }
-                                }}
-                            />
-                        ))}
+                                    selected={sheetRoads === option.value}
+                                    onSelect={() => chooseRoads(option.value)}
+                                />
+                            ))}
                     </ChoiceList>
                 </SheetContent>
             </Sheet>

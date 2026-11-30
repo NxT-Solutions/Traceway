@@ -6,6 +6,7 @@ namespace App\Http\Requests;
 
 use App\Domain\Routing\ElevationBias;
 use App\Domain\Routing\Layout;
+use App\Domain\Routing\Roads;
 use App\Domain\Routing\Sport;
 use App\Domain\Routing\Surface;
 use Illuminate\Foundation\Http\FormRequest;
@@ -26,7 +27,7 @@ use OpenApi\Attributes\RequestBody;
             new Property(property: 'sport', type: 'string', enum: ['road', 'gravel', 'mtb', 'run', 'trail_run', 'walk', 'hike']),
             new Property(property: 'surface', type: 'string', enum: ['paved', 'mixed', 'dirt']),
             new Property(property: 'elevation', type: 'string', enum: ['minimize', 'neutral', 'maximize']),
-            new Property(property: 'roads', type: 'string', enum: ['quiet', 'any']),
+            new Property(property: 'roads', description: 'lit: on foot, streets with street lights on the map first; a bike is saved as quiet', type: 'string', enum: ['quiet', 'any', 'lit']),
             new Property(property: 'distance_metres', type: 'integer'),
             new Property(property: 'ascent_metres', type: 'integer'),
             new Property(property: 'coordinates', ref: '#/components/schemas/CoordinateLine'),
@@ -69,7 +70,7 @@ class StoreSavedRouteRequest extends FormRequest
             'sport' => ['required', Rule::enum(Sport::class)],
             'surface' => ['required', Rule::enum(Surface::class)],
             'elevation' => ['required', Rule::enum(ElevationBias::class)],
-            'roads' => ['required', Rule::in(['quiet', 'any'])],
+            'roads' => ['required', Rule::enum(Roads::class)],
             'distance_metres' => ['required', 'integer', 'min:0', 'max:500000'],
             'ascent_metres' => ['required', 'integer', 'min:0', 'max:20000'],
             ...$this->lineRules('coordinates', required: true),

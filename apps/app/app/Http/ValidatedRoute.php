@@ -8,6 +8,7 @@ use App\Account\RiderId;
 use App\Commands\SaveRouteCommand;
 use App\Domain\Routing\ElevationBias;
 use App\Domain\Routing\Layout;
+use App\Domain\Routing\Roads;
 use App\Domain\Routing\Sport;
 use App\Domain\Routing\Surface;
 use App\Routes\CoordinateLine;
@@ -26,13 +27,15 @@ final class ValidatedRoute
      */
     public static function command(int $riderId, array $data): SaveRouteCommand
     {
+        $sport = Sport::from(self::text($data, 'sport'));
+
         return new SaveRouteCommand(
             riderId: new RiderId($riderId),
             name: new RouteName(self::text($data, 'name')),
-            sport: Sport::from(self::text($data, 'sport')),
+            sport: $sport,
             surface: Surface::from(self::text($data, 'surface')),
             elevation: ElevationBias::from(self::text($data, 'elevation')),
-            roads: self::text($data, 'roads'),
+            roads: Roads::from(self::text($data, 'roads'))->for($sport, config()->boolean('services.valhalla.street_lights', default: true))->value,
             distanceMetres: self::whole($data, 'distance_metres'),
             ascentMetres: self::whole($data, 'ascent_metres'),
             coordinates: CoordinateLine::ride(self::line($data, 'coordinates')),

@@ -99,17 +99,7 @@ final readonly class ValhallaRoutingEngine implements LineFollower, RoutingEngin
     {
         throw_if(count($waypoints) < 2, RuntimeException::class, 'A built route needs a start and another point.');
 
-        return $this->fetch(new RouteQuery(
-            sport: $routeQuery->sport,
-            shape: Shape::PointToPoint,
-            distanceMetres: $routeQuery->distanceMetres,
-            surface: $routeQuery->surface,
-            elevation: $routeQuery->elevation,
-            startLatitude: $routeQuery->startLatitude,
-            startLongitude: $routeQuery->startLongitude,
-            preferQuiet: $routeQuery->preferQuiet,
-            avoid: $routeQuery->avoid,
-        ), $waypoints, mustVisit: true);
+        return $this->fetch($routeQuery->asPointToPoint(), $waypoints, mustVisit: true);
     }
 
     public function match(RouteQuery $routeQuery, array $line): ?GeneratedRoute
@@ -338,17 +328,7 @@ final readonly class ValhallaRoutingEngine implements LineFollower, RoutingEngin
 
     private function pointToPoint(RouteQuery $routeQuery): RouteQuery
     {
-        return new RouteQuery(
-            sport: $routeQuery->sport,
-            shape: Shape::PointToPoint,
-            distanceMetres: $routeQuery->distanceMetres,
-            surface: $routeQuery->surface,
-            elevation: $routeQuery->elevation,
-            startLatitude: $routeQuery->startLatitude,
-            startLongitude: $routeQuery->startLongitude,
-            preferQuiet: $routeQuery->preferQuiet,
-            avoid: $routeQuery->avoid,
-        );
+        return $routeQuery->asPointToPoint();
     }
 
     /**

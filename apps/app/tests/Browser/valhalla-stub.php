@@ -6,7 +6,8 @@ declare(strict_types=1);
 | A stand-in for the public Valhalla server, for every browser test run. It
 | answers the planner's routing calls with straight lines, and the
 | calls that describe a line with a hill, two turns, and a gravel end, so the
-| climb chart, the surfaces, and the turns show without a fair-use router. It
+| climb chart, the surfaces, and the turns show without a fair-use router. On
+| foot the gravel end has no street lights, so the street-light line shows. It
 | also stands in for the map tiles with no stops, and for Nominatim with one
 | village name for every pin and the same two places for every search, so no
 | test waits on those servers. It also draws the browser's basemap, which
@@ -157,10 +158,31 @@ if ($path === '/trace_attributes' && count($line) >= 2) {
         $metres += metresBetween($line[$index - 1], $line[$index]);
     }
 
-    reply(200, ['edges' => [
+    $edges = [
         ['surface' => 'paved_smooth', 'length' => $metres * 0.8 / 1000],
         ['surface' => 'gravel', 'length' => $metres * 0.2 / 1000],
-    ]]);
+    ];
+    $filters = is_array($request['filters'] ?? null) && is_array($request['filters']['attributes'] ?? null) ? $request['filters']['attributes'] : [];
+
+    // The street-light reading asks for the time and the cost at the end of
+    // each way, as Valhalla does, at a walking pace of 1.667 m a second. With
+    // use_lit at 1 a way with no lit tag costs 8 times its time: here the
+    // gravel end. A server never says lit itself.
+    if (in_array('node.elapsed_time', $filters, strict: true)) {
+        $options = is_array($request['costing_options'] ?? null) && is_array($request['costing_options']['pedestrian'] ?? null) ? $request['costing_options']['pedestrian'] : [];
+        $useLit = is_numeric($options['use_lit'] ?? null) ? (float) $options['use_lit'] : 0.0;
+        $seconds = 0.0;
+        $cost = 0.0;
+
+        foreach ($edges as $index => $edge) {
+            $took = $edge['length'] * 1000 / 1.667;
+            $seconds += $took;
+            $cost += $edge['surface'] === 'gravel' && $useLit >= 1.0 ? 8 * $took : $took;
+            $edges[$index]['end_node'] = ['elapsed_time' => $seconds, 'elapsed_cost' => $cost];
+        }
+    }
+
+    reply(200, ['edges' => $edges]);
 
     return;
 }

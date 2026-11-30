@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Requests;
 
 use App\Domain\Routing\ElevationBias;
+use App\Domain\Routing\Roads;
 use App\Domain\Routing\RouteQuery;
 use App\Domain\Routing\Shape;
 use App\Domain\Routing\Sport;
@@ -26,6 +27,7 @@ use OpenApi\Attributes\RequestBody;
             new Property(property: 'sport', type: 'string', enum: ['road', 'gravel', 'mtb', 'run', 'trail_run', 'walk', 'hike']),
             new Property(property: 'surface', type: 'string', enum: ['paved', 'mixed', 'dirt']),
             new Property(property: 'elevation', type: 'string', enum: ['minimize', 'neutral', 'maximize']),
+            new Property(property: 'roads', description: 'lit: on foot, streets with street lights on the map first; a bike treats it as quiet', type: 'string', enum: ['quiet', 'any', 'lit']),
             new Property(property: 'latitude', type: 'number', maximum: 90, minimum: -90),
             new Property(property: 'longitude', type: 'number', maximum: 180, minimum: -180),
             new Property(property: 'follow', type: 'boolean'),
@@ -57,7 +59,7 @@ class BuildRouteRequest extends FormRequest
             'sport' => ['required', Rule::enum(Sport::class)],
             'surface' => ['required', Rule::enum(Surface::class)],
             'elevation' => ['required', Rule::enum(ElevationBias::class)],
-            'roads' => ['sometimes', Rule::in(['quiet', 'any'])],
+            'roads' => ['sometimes', Rule::enum(Roads::class)],
             'distance_metres' => ['sometimes', 'integer', 'between:5000,200000'],
             'latitude' => ['required', 'numeric', 'between:-90,90'],
             'longitude' => ['required', 'numeric', 'between:-180,180'],
@@ -73,16 +75,19 @@ class BuildRouteRequest extends FormRequest
     {
         /** @var array{sport: string, surface: string, elevation: string, latitude: float|int, longitude: float|int, roads?: string, distance_metres?: int} $validated */
         $validated = $this->validated();
+        $sport = Sport::from($validated['sport']);
+        $roads = Roads::from($validated['roads'] ?? 'quiet')->for($sport, config()->boolean('services.valhalla.street_lights', default: true));
 
         return new RouteQuery(
-            sport: Sport::from($validated['sport']),
+            sport: $sport,
             shape: Shape::PointToPoint,
             distanceMetres: $validated['distance_metres'] ?? 5_000,
             surface: Surface::from($validated['surface']),
             elevation: ElevationBias::from($validated['elevation']),
             startLatitude: (float) $validated['latitude'],
             startLongitude: (float) $validated['longitude'],
-            preferQuiet: ($validated['roads'] ?? 'quiet') === 'quiet',
+            preferQuiet: $roads->preferQuiet(),
+            preferLit: $roads->preferLit(),
         );
     }
 

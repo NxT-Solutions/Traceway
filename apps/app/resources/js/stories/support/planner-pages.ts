@@ -81,8 +81,28 @@ export function profileFor(line: Coordinate[]): [number, number][] {
     });
 }
 
-/** The climb, surfaces, turns, and stops for the loop, as the routing engine would describe them. */
+/** The sports on foot, the only ones whose details read street lights (ValhallaRoadDescriber). */
+const footSports = ['run', 'trail_run', 'walk', 'hike'];
+
+/**
+ * About how long a story's route takes at an easy pace, as the server sends it with the details: MovingTime for a
+ * 10 km run with 100 m up, 1 h 20 min once rounded.
+ */
+export const movingSeconds = 4655;
+
+/** Street lights on a line on foot, as the map server reads them: about three in five of its metres lit. */
+function streetLightsOn(line: Coordinate[]): RouteDetails['street_lights'] {
+    const matched = metres(line);
+
+    return {
+        lit_metres: Math.round(matched * 0.62),
+        measured_metres: matched,
+    };
+}
+
+/** The climb, surfaces, turns, stops, and street lights for the run loop, as the routing engine would describe them. */
 export const westerloDetails: RouteDetails = {
+    street_lights: streetLightsOn(westerloLoop),
     profile: profileFor(westerloLoop),
     ascent_metres: 31,
     descent_metres: 31,
@@ -192,7 +212,7 @@ export const libraryRoutes: SavedRoute[] = [
         sport: 'run',
         surface: 'paved',
         elevation: 'neutral',
-        roads: 'quiet',
+        roads: 'lit',
         ascent_metres: 31,
         created_at: '2026-10-18T06:42:00Z',
         coordinates: westerloLoop,
@@ -288,13 +308,13 @@ export const libraryLegLines: Record<string, Coordinate[][]> = {
 
 const sharedId = '2b9e4c71-8d3f-4a62-b1e0-5c7d9a3f6e18';
 
-/** The run loop as its share link shows it, details included. */
+/** The run loop as its share link shows it, details and street lights included, planned with Lit streets first. */
 export const sharedRoute: SharedRoute = {
     name: 'Westerlo morning run',
     sport: 'run',
     surface: 'paved',
     elevation: 'neutral',
-    roads: 'quiet',
+    roads: 'lit',
     shape: 'loop',
     distance_metres: metres(westerloLoop),
     ascent_metres: 31,
@@ -305,6 +325,7 @@ export const sharedRoute: SharedRoute = {
     legs: [],
     details: westerloDetails,
     image_url: `/share/${sharedId}/image.jpg`,
+    moving_seconds: movingSeconds,
 };
 
 /** A run, ride, run session as its share link shows it: one line per leg, the climb of each land leg. */
@@ -330,6 +351,7 @@ export const sharedDuathlon: SharedRoute = {
             fit_url: link(duathlonId, '/fit/1'),
             details: {
                 ...westerloDetails,
+                street_lights: streetLightsOn(walkLoop),
                 profile: profileFor(walkLoop),
                 cues: [],
                 stops: [],
@@ -341,8 +363,10 @@ export const sharedDuathlon: SharedRoute = {
             ascent_metres: 64,
             coordinates: gravelLoop,
             fit_url: link(duathlonId, '/fit/2'),
+            // A ride reads no street lights.
             details: {
                 ...westerloDetails,
+                street_lights: undefined,
                 profile: profileFor(gravelLoop),
                 ascent_metres: 64,
                 descent_metres: 64,
@@ -361,6 +385,7 @@ export const sharedDuathlon: SharedRoute = {
     ],
     details: null,
     image_url: `/share/${duathlonId}/image.jpg`,
+    moving_seconds: null,
 };
 
 /** Where the planner stories start: the Grote Markt in Westerlo, the first point of the sketch. */
@@ -478,10 +503,10 @@ export function stopsAlong(line: Coordinate[]): Stop[] {
 
 /**
  * The climb, surfaces and turns along any line, in the shape RouteDetailsController answers with: heights from the
- * sketch, the sketch's shares of each surface, a turn at every other point, and no stops (those come from
- * `/routes/stops`).
+ * sketch, the sketch's shares of each surface, a turn at every other point, street lights on foot only, and no stops
+ * (those come from `/routes/stops`).
  */
-export function detailsAlong(line: Coordinate[]): RouteDetails {
+export function detailsAlong(line: Coordinate[], sport = 'run'): RouteDetails {
     const profile = profileFor(line);
     const total = metres(line);
     let ascent = 0;
@@ -522,6 +547,9 @@ export function detailsAlong(line: Coordinate[]): RouteDetails {
         ],
         cues,
         stops: [],
+        ...(footSports.includes(sport)
+            ? { street_lights: streetLightsOn(line) }
+            : {}),
     };
 }
 
@@ -591,9 +619,11 @@ export type PlannerDraftOptions = {
     surface: string;
     elevation: string;
     shape: string;
-    roads: 'quiet' | 'any';
+    roads: 'quiet' | 'any' | 'lit';
     mapStyle: string;
     name: string;
+    /** Where the name came from: the rider, or a GPX file the rider opened, whose line the draft still shows. */
+    nameFrom: 'rider' | 'file';
     /** How many loops the draft already holds: 0 for a start with nothing drawn yet. */
     loops: number;
     /** Which loop is chosen, from 0. */
@@ -609,6 +639,7 @@ export const plannerDraftDefaults: PlannerDraftOptions = {
     roads: 'quiet',
     mapStyle: 'auto',
     name: 'Westerlo morning run',
+    nameFrom: 'rider',
     loops: 3,
     routeIndex: 0,
 };
@@ -637,7 +668,7 @@ export function plannerDraftFor(options: Partial<PlannerDraftOptions> = {}) {
         mapStyle: chosen.mapStyle,
         mapStyleVersion: 2,
         name: chosen.name,
-        nameFrom: 'rider',
+        nameFrom: chosen.nameFrom,
         sessionName: null,
         via: null,
         startName: 'Westerlo',

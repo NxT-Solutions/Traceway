@@ -10,7 +10,8 @@ final readonly class ExportedRoute
      * @param  list<array{0: float, 1: float}>  $coordinates
      * @param  list<array{0: float, 1: float}>|null  $userCoordinates
      * @param  list<array{0: float, 1: float}>|null  $finishCoordinates
-     * @param  list<array{discipline: string, distance_metres: int, ascent_metres: int, coordinates: list<array{0: float, 1: float}>, color: string|null}>  $legs  The legs of a multisport plan, swim included.
+     * @param  list<array{discipline: string, distance_metres: int, ascent_metres: int, coordinates: list<array{0: float, 1: float}>, color: string|null, details: array<string, mixed>|null}>  $legs  The legs of a multisport plan, swim included, each with the details it keeps.
+     * @param  array<string, mixed>|null  $details  The climb, surfaces, street lights, turns, and stops the route keeps, or null for a route saved before they were read.
      */
     public function __construct(
         public string $name,
@@ -27,6 +28,7 @@ final readonly class ExportedRoute
         public ?string $updatedAt,
         public ?string $layout = null,
         public array $legs = [],
+        public ?array $details = null,
     ) {}
 
     /**
@@ -47,6 +49,7 @@ final readonly class ExportedRoute
             'finish_coordinates' => $this->finishCoordinates,
             'layout' => $this->layout,
             'legs' => $this->legs,
+            'details' => $this->details,
             'created_at' => $this->createdAt,
             'updated_at' => $this->updatedAt,
         ];

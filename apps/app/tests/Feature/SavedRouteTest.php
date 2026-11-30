@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Models\SavedRoute;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\URL;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -250,4 +251,52 @@ it('keeps a single-sport route without legs', function (): void {
         ->assertInertia(fn (Assert $assert): Assert => $assert
             ->where('route.layout', expected: null)
             ->where('route.legs', []));
+});
+
+it('saves lit streets first on foot, and as quiet first on a bike', function (string $sport, string $stored): void {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)
+        ->postJson(route('routes.saved.store'), [...savedRoutePayload(), 'sport' => $sport, 'roads' => 'lit'])
+        ->assertOk();
+
+    expect(SavedRoute::query()->firstOrFail()->roads)->toBe($stored);
+})->with([
+    'a run' => ['run', 'lit'],
+    'a hike' => ['hike', 'lit'],
+    'a road ride' => ['road', 'quiet'],
+    'a mountain bike ride' => ['mtb', 'quiet'],
+]);
+
+it('saves lit streets first as quiet first while street lights are switched off', function (): void {
+    config()->set('services.valhalla.street_lights', value: false);
+
+    $this->actingAs(User::factory()->create())
+        ->postJson(route('routes.saved.store'), [...savedRoutePayload(), 'sport' => 'walk', 'roads' => 'lit'])
+        ->assertOk();
+
+    expect(SavedRoute::query()->firstOrFail()->roads)->toBe('quiet');
+});
+
+it('refuses roads it does not know', function (): void {
+    $this->actingAs(User::factory()->create())
+        ->postJson(route('routes.saved.store'), [...savedRoutePayload(), 'sport' => 'run', 'roads' => 'dark'])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('roads');
+
+    expect(SavedRoute::query()->count())->toBe(0);
+});
+
+it("puts lit streets first in the rider's data download", function (): void {
+    Mail::fake();
+    $user = User::factory()->create();
+
+    $this->actingAs($user)
+        ->postJson(route('routes.saved.store'), [...savedRoutePayload(), 'sport' => 'run', 'roads' => 'lit'])
+        ->assertOk();
+
+    $response = $this->actingAs($user)->get(route('privacy.export'))->assertOk();
+    $document = json_decode((string) $response->streamedContent(), associative: true, flags: JSON_THROW_ON_ERROR);
+
+    expect($document['saved_routes'][0]['roads'] ?? null)->toBe('lit');
 });

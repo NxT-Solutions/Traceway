@@ -5,11 +5,16 @@ declare(strict_types=1);
 namespace App\Integrations\Valhalla;
 
 use App\Domain\Routing\Details\Cue;
+use App\Domain\Routing\Details\NoStreetLightProof;
 use App\Domain\Routing\Details\ProfilePoint;
 use App\Domain\Routing\Details\RoadDescriber;
 use App\Domain\Routing\Details\RoadDescription;
 use App\Domain\Routing\Details\RoadSurface;
+use App\Domain\Routing\Details\StreetLightProof;
+use App\Domain\Routing\Details\StreetLights;
+use App\Domain\Routing\Details\StreetLightTally;
 use App\Domain\Routing\Details\SurfaceShare;
+use App\Domain\Routing\Details\TracedEdge;
 use App\Domain\Routing\Details\Turn;
 use App\Domain\Routing\Distance;
 use App\Domain\Routing\LineSimplifier;
@@ -32,6 +37,17 @@ use TypeError;
  * Reads a finished line back from Valhalla: the turns from trace_route, the
  * surfaces from trace_attributes, and the heights from height. A long line
  * goes out in pieces, since the public server only matches so much at once.
+ *
+ * On foot the surface match also reads the street lights, with no request
+ * of its own: it prices a way with no lit tag at 8 times its cost, and asks
+ * for the time and the cost at the end of each way, which StreetLightTally
+ * adds up. A line that proves the server applied that price on its own is
+ * remembered in the StreetLightProof. A line that does not, such as one lit
+ * nearly everywhere, is read on that proof, and asks for it only then. While
+ * the proof is cold, such a line has no reading yet, and says so, so its
+ * details are not cached. A ride is matched as before, since bicycle costing
+ * ignores lights, and it never touches the proof. Nor does a walk with
+ * street lights switched off.
  */
 final readonly class ValhallaRoadDescriber implements RoadDescriber
 {
@@ -40,6 +56,8 @@ final readonly class ValhallaRoadDescriber implements RoadDescriber
      * @param  int  $maxPiecePoints  And at most a few thousand points.
      * @param  float  $maxGapMetres  A simplified line can skip a long straight road in one hop. Map matching breaks on a gap that wide, so the hop gets points along it.
      * @param  int  $retryPauseMilliseconds  How long to wait before asking again for what a busy server turned away.
+     * @param  bool  $streetLights  Whether to read the street lights on foot. They need Valhalla 3.4 or later (use_lit).
+     * @param  StreetLightProof  $streetLightProof  Whether this server proved the lit price lately, for a line that cannot prove it. None by default, so a line counts only on its own proof.
      */
     public function __construct(
         private ValhallaConnector $valhallaConnector,
@@ -47,6 +65,8 @@ final readonly class ValhallaRoadDescriber implements RoadDescriber
         private int $maxPiecePoints = 4_000,
         private float $maxGapMetres = 400.0,
         private int $retryPauseMilliseconds = 1_000,
+        private bool $streetLights = true,
+        private StreetLightProof $streetLightProof = new NoStreetLightProof,
     ) {}
 
     public function describe(Sport $sport, array $line): RoadDescription
@@ -60,6 +80,7 @@ final readonly class ValhallaRoadDescriber implements RoadDescriber
 
         $sampleMetres = max(30, (int) ceil($total / 1500));
         $costing = ValhallaCosting::trace($sport);
+        $readLights = $this->streetLights && $sport->onFoot();
         $requests = [];
 
         foreach ($pieces as $index => $piece) {
@@ -76,12 +97,14 @@ final readonly class ValhallaRoadDescriber implements RoadDescriber
             $requests['route:'.$index] = new TraceRouteRequest($match + [
                 'directions_options' => ['units' => 'kilometers', 'directions_type' => 'maneuvers'],
             ]);
-            $requests['surface:'.$index] = new TraceAttributesRequest($match + [
-                'filters' => [
-                    'attributes' => ['edge.surface', 'edge.length'],
-                    'action' => 'include',
-                ],
-            ]);
+            $requests['surface:'.$index] = new TraceAttributesRequest($readLights
+                ? $this->readingLights($sport, $match)
+                : $match + [
+                    'filters' => [
+                        'attributes' => ['edge.surface', 'edge.length'],
+                        'action' => 'include',
+                    ],
+                ]);
             $requests['height:'.$index] = new HeightRequest([
                 'encoded_polyline' => $shape,
                 'shape_format' => 'polyline6',
@@ -116,14 +139,23 @@ final readonly class ValhallaRoadDescriber implements RoadDescriber
         $cues = [];
         $answered = false;
         $complete = true;
+        $allHeights = true;
+        $streetLightTally = new StreetLightTally;
 
         foreach ($pieces as $index => $piece) {
             $heights = $this->heights($responses['height:'.$index] ?? null, $piece['offset'], $index > 0);
-            $edges = $this->surfaces($responses['surface:'.$index] ?? null);
+            $surfaceEdges = $this->edges($responses['surface:'.$index] ?? null);
+            $edges = $surfaceEdges === null ? null : $this->surfaces($surfaceEdges);
             $turns = $this->cues($responses['route:'.$index] ?? null, $piece['offset']);
+
+            // A piece with no surface answer is left out of the metres measured.
+            if ($readLights && $surfaceEdges !== null) {
+                $streetLightTally = $streetLightTally->plus(StreetLightTally::ofPiece($this->tracedEdges($surfaceEdges)));
+            }
 
             $answered = $answered || $heights !== null || $edges !== null || $turns !== null;
             $complete = $complete && $heights !== null && $edges !== null && $turns !== null;
+            $allHeights = $allHeights && $heights !== null;
             $profile = array_merge($profile, $heights ?? []);
             $cues = array_merge($cues, $turns ?? []);
 
@@ -140,7 +172,60 @@ final readonly class ValhallaRoadDescriber implements RoadDescriber
             throw array_filter($failures, $this->passing(...)) === $failures ? new MapServerBusy($message) : new RuntimeException($message);
         }
 
-        return new RoadDescription($profile, $this->shares($surfaceMetres), $cues, $complete);
+        $streetLights = $readLights ? $this->streetLights($streetLightTally) : null;
+
+        // Heights for only part of the line are a climb that is too small, and
+        // a time too short to start by. The climb is then unknown, not flat.
+        return new RoadDescription(
+            $allHeights ? $profile : [],
+            $this->shares($surfaceMetres),
+            $cues,
+            $complete,
+            streetLights: $streetLights,
+            // A line that could only read on the server's proof, while the
+            // proof was cold: read again later, it may get its street lights.
+            streetLightsUnproven: $readLights && ! $streetLights instanceof StreetLights && $streetLightTally->readsOnServerProof(),
+        );
+    }
+
+    /**
+     * The street lights of a line on foot. A line that proves the lit price
+     * on its own counts, and keeps the proof fresh for lines that cannot. A
+     * line that cannot counts only on the server's proof.
+     */
+    private function streetLights(StreetLightTally $streetLightTally): ?StreetLights
+    {
+        if ($streetLightTally->provesServer()) {
+            $this->streetLightProof->remember();
+
+            return $streetLightTally->reading();
+        }
+
+        return $streetLightTally->reading(serverProven: $this->streetLightProof->proven());
+    }
+
+    /**
+     * The surface match on foot, priced to read the street lights: the
+     * costing with use_lit at 1, and the time and the cost at the end of
+     * each way. Valhalla returns both under node.elapsed_time. It also asks
+     * what each way is, since a ferry's price leaves use_lit out.
+     *
+     * @param  array<string, mixed>  $match
+     * @return array<string, mixed>
+     */
+    private function readingLights(Sport $sport, array $match): array
+    {
+        $costing = ValhallaCosting::traceReadingLights($sport);
+
+        return array_replace($match, [
+            'costing' => $costing['costing'],
+            'costing_options' => $costing['costing_options'],
+        ]) + [
+            'filters' => [
+                'attributes' => ['edge.surface', 'edge.length', 'edge.use', 'node.elapsed_time'],
+                'action' => 'include',
+            ],
+        ];
     }
 
     /**
@@ -310,9 +395,11 @@ final readonly class ValhallaRoadDescriber implements RoadDescriber
     }
 
     /**
-     * @return array<string, float>|null Metres on each surface.
+     * The ways a surface match came back with, or null when it did not.
+     *
+     * @return list<array<mixed>>|null
      */
-    private function surfaces(?Response $response): ?array
+    private function edges(?Response $response): ?array
     {
         if (! $response instanceof Response || ! $response->successful()) {
             return null;
@@ -324,10 +411,19 @@ final readonly class ValhallaRoadDescriber implements RoadDescriber
             return null;
         }
 
+        return array_values(array_filter($edges, is_array(...)));
+    }
+
+    /**
+     * @param  list<array<mixed>>  $edges
+     * @return array<string, float> Metres on each surface.
+     */
+    private function surfaces(array $edges): array
+    {
         $metres = [];
 
         foreach ($edges as $edge) {
-            if (! is_array($edge) || ! is_numeric($edge['length'] ?? null)) {
+            if (! is_numeric($edge['length'] ?? null)) {
                 continue;
             }
 
@@ -337,6 +433,35 @@ final readonly class ValhallaRoadDescriber implements RoadDescriber
         }
 
         return $metres;
+    }
+
+    /**
+     * Each way with its length in metres, the time and the cost run up by
+     * its end, or null where the server gave no end for it, and whether it
+     * is a ferry.
+     *
+     * @param  list<array<mixed>>  $edges
+     * @return list<TracedEdge>
+     */
+    private function tracedEdges(array $edges): array
+    {
+        $tracedEdges = [];
+
+        foreach ($edges as $edge) {
+            $length = $edge['length'] ?? null;
+            $endNode = $edge['end_node'] ?? null;
+            $seconds = is_array($endNode) ? ($endNode['elapsed_time'] ?? null) : null;
+            $cost = is_array($endNode) ? ($endNode['elapsed_cost'] ?? null) : null;
+
+            $tracedEdges[] = new TracedEdge(
+                is_numeric($length) ? ((float) $length) * 1000 : 0.0,
+                is_numeric($seconds) ? (float) $seconds : null,
+                is_numeric($cost) ? (float) $cost : null,
+                ferry: in_array($edge['use'] ?? null, ['ferry', 'rail_ferry'], strict: true),
+            );
+        }
+
+        return $tracedEdges;
     }
 
     /**

@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Domain\Routing\Details\RouteDetailsSource;
+use App\Domain\Routing\LineDistance;
+use App\Domain\Routing\MovingTime;
 use App\Http\Requests\RouteDetailsRequest;
-use App\Http\Responses\RouteDetailsResponse;
+use App\Http\Responses\PlannedRouteDetailsResponse;
 use Illuminate\Http\JsonResponse;
 use OpenApi\Attributes\JsonContent;
 use OpenApi\Attributes\Post;
@@ -32,8 +34,8 @@ class RouteDetailsController extends Controller
     )]
     #[Response(
         response: HttpResponse::HTTP_OK,
-        description: 'The details of the line.',
-        content: new JsonContent(ref: '#/components/schemas/RouteDetails'),
+        description: 'The details of the line, with how long it takes.',
+        content: new JsonContent(ref: '#/components/schemas/PlannedRouteDetails'),
     )]
     #[Response(
         response: HttpResponse::HTTP_UNAUTHORIZED,
@@ -52,8 +54,11 @@ class RouteDetailsController extends Controller
     )]
     public function __invoke(RouteDetailsRequest $routeDetailsRequest, RouteDetailsSource $routeDetailsSource): JsonResponse
     {
+        $sport = $routeDetailsRequest->sport();
+        $coordinates = $routeDetailsRequest->coordinates();
+
         try {
-            $routeDetails = $routeDetailsSource->road($routeDetailsRequest->sport(), $routeDetailsRequest->coordinates());
+            $routeDetails = $routeDetailsSource->road($sport, $coordinates);
         } catch (Throwable $throwable) {
             report($throwable);
 
@@ -62,6 +67,11 @@ class RouteDetailsController extends Controller
             ], 502);
         }
 
-        return response()->json(new RouteDetailsResponse($routeDetails)->toArray());
+        // The time waits for the heights: without them the climb is unknown, not flat.
+        $movingSeconds = $routeDetails->hasClimb()
+            ? MovingTime::seconds($sport, (int) round(LineDistance::of($coordinates)->totalMetres()), $routeDetails->ascentMetres)
+            : null;
+
+        return response()->json(new PlannedRouteDetailsResponse($routeDetails, $movingSeconds)->toArray());
     }
 }

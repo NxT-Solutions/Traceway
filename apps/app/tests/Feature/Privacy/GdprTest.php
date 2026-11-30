@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Domain\Routing\Details\StreetLights;
+use App\Domain\Routing\Sport;
 use App\Mail\AccountMessage;
 use App\Models\AvoidedStretch;
 use App\Models\ConnectedAccount;
@@ -14,6 +16,7 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\URL;
 use Inertia\Testing\AssertableInertia;
+use Tests\Fakes\FixedRouteDetails;
 
 uses(RefreshDatabase::class);
 
@@ -333,4 +336,45 @@ it('forgets the roads a person avoids when the account is deleted', function ():
     ])->assertRedirect('/');
 
     expect(AvoidedStretch::query()->pluck('id')->all())->toBe([$kept->id]);
+})->group('gdpr');
+
+it('puts the climb, surfaces, and street lights a route keeps in the download', function (): void {
+    Mail::fake();
+
+    $fixedRouteDetails = new FixedRouteDetails;
+    $fixedRouteDetails->streetLights = new StreetLights(2160, 8350);
+
+    $line = [[4.9, 51.1], [4.93, 51.12], [4.9, 51.1]];
+    $details = $fixedRouteDetails->for(Sport::Run, $line)->toArray();
+
+    $user = User::factory()->create();
+    SavedRoute::factory()->create([
+        'user_id' => $user->id,
+        'sport' => 'run',
+        'roads' => 'lit',
+        'details' => $details,
+        'legs' => [
+            ['discipline' => 'run', 'distance_metres' => 8350, 'ascent_metres' => 40, 'coordinates' => $line, 'color' => null, 'details' => $details],
+        ],
+    ]);
+
+    $document = json_decode($this->actingAs($user)->get(route('privacy.export'))->assertOk()->streamedContent(), associative: true);
+    $route = $document['saved_routes'][0];
+
+    // The download writes a height of 10.0 as 10, so the details are compared by value.
+    expect($route['details'])->toEqual($details)
+        ->and($route['details']['street_lights'])->toBe(['lit_metres' => 2160, 'measured_metres' => 8350])
+        ->and($route['legs'][0]['details']['street_lights'])->toBe(['lit_metres' => 2160, 'measured_metres' => 8350]);
+})->group('gdpr');
+
+it('leaves the details out of the download for a route saved before they were read', function (): void {
+    Mail::fake();
+
+    $user = User::factory()->create();
+    SavedRoute::factory()->create(['user_id' => $user->id, 'details' => null]);
+
+    $document = json_decode($this->actingAs($user)->get(route('privacy.export'))->assertOk()->streamedContent(), associative: true);
+
+    expect($document['saved_routes'][0])->toHaveKey('details')
+        ->and($document['saved_routes'][0]['details'])->toBeNull();
 })->group('gdpr');

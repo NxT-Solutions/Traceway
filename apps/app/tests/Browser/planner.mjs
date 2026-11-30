@@ -296,8 +296,26 @@ try {
         throw new Error(`The draft did not keep the surface picked by hand: ${JSON.stringify((await draft())?.surface)}`);
     }
 
+    // On a run, Roads offers Lit streets first, and the loop is drawn with it.
+    const roadsRow = desktop.getByRole('button', { name: /^Roads\b/ });
+    const drawButton = desktop.getByRole('button', { name: /^Draw (route|again)$/ });
+    await pickSport('Run');
+    await roadsRow.click();
+    await desktop.getByRole('radio', { name: /^Lit streets first\b.*street lights on the map/ }).click();
+    await roadsRow.filter({ hasText: 'Lit streets first' }).waitFor({ timeout: 3000 });
+    // The choice draws again when a loop is there; Draw asks for one either way.
+    const litPreview = desktop.waitForRequest((request) => request.url().includes('/routes/preview') && request.method() === 'POST', { timeout: 20000 });
+    await drawButton.click({ timeout: 20000 });
+    const litAsked = (await litPreview).postDataJSON();
+
+    if (litAsked?.sport !== 'run' || litAsked?.roads !== 'lit') {
+        throw new Error(`Lit streets first on a run was drawn as ${JSON.stringify({ sport: litAsked?.sport, roads: litAsked?.roads })}`);
+    }
+
     await pickSport('Mountain bike');
     await surfaceRow.filter({ hasText: 'Dirt' }).waitFor({ timeout: 3000 });
+    // A bike has no Lit streets first: it is Quiet first.
+    await roadsRow.filter({ hasText: 'Quiet first' }).waitFor({ timeout: 3000 });
     await pickSport('Road');
     await surfaceRow.filter({ hasText: 'Paved' }).waitFor({ timeout: 3000 });
 

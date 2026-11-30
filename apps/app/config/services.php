@@ -161,6 +161,10 @@ return [
         // when asked for much more. Left unset, it is 60 for the public
         // server and no limit for a server of Traceway's own.
         'requests_per_minute' => env('VALHALLA_REQUESTS_PER_MINUTE'),
+        // Reading the street lights along a route on foot, and Lit streets
+        // first, both need Valhalla 3.4 or later (use_lit). False turns
+        // both off.
+        'street_lights' => (bool) env('VALHALLA_STREET_LIGHTS', default: true),
     ],
 
     // Draws routes while the Valhalla server is busy or turns Traceway away:

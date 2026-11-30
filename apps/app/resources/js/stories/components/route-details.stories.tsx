@@ -4,6 +4,7 @@ import { expect, fn } from 'storybook/test';
 import {
     RouteCues,
     RouteProfile,
+    StreetLightsLine,
     SurfaceBar,
 } from '@/components/route-details';
 import type { Coordinate } from '@/lib/route-arrows';
@@ -100,6 +101,56 @@ const morningLoop: RouteDetails = {
         },
     ],
 };
+
+/** An 8.4 km evening run round Westerlo, on paved streets and a gravel towpath along the Nete. */
+const eveningRun: RouteDetails = {
+    profile: Array.from({ length: 22 }, (_, index) => {
+        const metres = Math.min(8_400, index * 400);
+
+        return [metres, 14 + 6 * Math.sin((metres / 8_400) * Math.PI)];
+    }),
+    ascent_metres: 12,
+    descent_metres: 12,
+    surfaces: [
+        { surface: 'paved', metres: 6_700 },
+        { surface: 'gravel', metres: 1_700 },
+    ],
+    cues: [],
+    stops: [],
+    street_lights: { lit_metres: 2_160, measured_metres: 8_350 },
+};
+
+/** The street-light line under the surfaces, as the planner, the library and the share page show it. */
+function Lights({
+    details,
+    litChosen = false,
+}: {
+    details: RouteDetails;
+    litChosen?: boolean;
+}) {
+    return (
+        <div className="tw-details">
+            <SurfaceBar details={details} />
+            <StreetLightsLine
+                details={details}
+                totalMetres={8_400}
+                litChosen={litChosen}
+            />
+        </div>
+    );
+}
+
+/** Matches the whole text of a line, not a part of it. */
+function exactly(text: string): RegExp {
+    return new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
+}
+
+/** The street-light lines, in order: what was read, then the note. */
+function lightLines(canvasElement: HTMLElement): HTMLElement[] {
+    return Array.from(
+        canvasElement.querySelectorAll<HTMLElement>('.tw-details-lights p'),
+    );
+}
 
 /** What the planner hears from the details, logged in the Actions panel. */
 type DetailsCallbacks = {
@@ -280,6 +331,93 @@ export const Flat: Story = {
         await expect(canvas.getAllByText('24 m')).toHaveLength(2);
         await expect(
             canvas.queryByText(/Stops on the way/),
+        ).not.toBeInTheDocument();
+    },
+};
+
+/**
+ * On foot, how much of the route has street lights on the map, rounded down. Not every street light is on the map,
+ * so it says "at least", and the note says why.
+ */
+export const StreetLights: Story = {
+    args: { details: eveningRun },
+    render: (args) => <Lights details={args.details} />,
+    play: async ({ canvasElement }) => {
+        const found = lightLines(canvasElement);
+
+        await expect(found).toHaveLength(2);
+        await expect(found[0]).toHaveTextContent(
+            exactly('Street lights: at least 2.1 km of 8.4 km.'),
+        );
+        await expect(found[1]).toHaveTextContent(
+            exactly('Not every street light is on the map.'),
+        );
+    },
+};
+
+/** The map server read most of the route and found no street lights on the map. */
+export const NoStreetLightsOnTheMap: Story = {
+    args: {
+        details: {
+            ...eveningRun,
+            street_lights: { lit_metres: 0, measured_metres: 8_300 },
+        },
+    },
+    render: (args) => <Lights details={args.details} />,
+    play: async ({ canvasElement }) => {
+        const found = lightLines(canvasElement);
+
+        await expect(found).toHaveLength(2);
+        await expect(found[0]).toHaveTextContent(
+            exactly('Street lights: none on the map.'),
+        );
+        await expect(found[1]).toHaveTextContent(
+            exactly('Not every street light is on the map.'),
+        );
+    },
+};
+
+/** It read too little of the route to say there are none, so it says it could not check. */
+export const StreetLightsNotChecked: Story = {
+    args: {
+        details: {
+            ...eveningRun,
+            street_lights: { lit_metres: 0, measured_metres: 3_000 },
+        },
+    },
+    render: (args) => <Lights details={args.details} />,
+    play: async ({ canvasElement }) => {
+        const found = lightLines(canvasElement);
+
+        await expect(found).toHaveLength(1);
+        await expect(found[0]).toHaveTextContent(
+            exactly('Street lights could not be checked for this route.'),
+        );
+    },
+};
+
+/** Lit streets first was chosen, but no street lights came back: it says so rather than saying nothing. */
+export const LitChosenButNotRead: Story = {
+    args: { details: { ...eveningRun, street_lights: undefined } },
+    render: (args) => <Lights details={args.details} litChosen />,
+    play: async ({ canvasElement }) => {
+        const found = lightLines(canvasElement);
+
+        await expect(found).toHaveLength(1);
+        await expect(found[0]).toHaveTextContent(
+            exactly('Street lights could not be checked for this route.'),
+        );
+    },
+};
+
+/** A ride, or a route saved before street lights were read, says nothing about them. */
+export const OlderRoute: Story = {
+    args: { details: { ...eveningRun, street_lights: undefined } },
+    render: (args) => <Lights details={args.details} />,
+    play: async ({ canvas, canvasElement }) => {
+        await expect(lightLines(canvasElement)).toHaveLength(0);
+        await expect(
+            canvas.queryByText(/Street lights/),
         ).not.toBeInTheDocument();
     },
 };

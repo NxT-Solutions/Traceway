@@ -88,6 +88,16 @@ Everything lives in `persistent/valhalla`: the downloaded map, the heights, and 
 - `ddev valhalla use <region>` replaces the map and the tiles.
 - To free the disk, stop the server and delete `persistent/valhalla`.
 
+## Street lights
+
+On foot, the planner reads the street lights along a route, and offers Lit streets first. Both use Valhalla's `use_lit` pedestrian costing option, so the server must be Valhalla 3.4 or later. A bike route is never read, since bicycle costing ignores street lights.
+
+The reading needs no request of its own. The surface match (`trace_attributes`) for a route on foot sends `use_lit` 1, which makes a way with no `lit` tag cost 8 times its plain cost, and asks for `node.elapsed_time`, which returns the time and the cost at the end of each way. A way whose cost grows about as fast as its time has street lights on the map. One whose cost grows 4.5 times faster or more has none. Valhalla counts a way with no `lit` tag as unlit, so the line says "at least". It also asks for `edge.use`, since Valhalla prices a ferry apart from `use_lit`: a ferry counts in the metres measured, never as lit.
+
+A reading counts only with proof that the server applied `use_lit`. A route proves it when at least 20 m of its ways step at exactly 8 times, and Traceway then remembers in the cache, for a day, that this server (keyed by `VALHALLA_URL`) applies it. Each route that proves it again starts the day over. A route with street lights nearly everywhere, which is what Lit streets first draws, has no unlit ways to prove it with, so it reads on that remembered proof. With no proof from either, the street lights are left out, as not read: "Street lights could not be checked for this route." A server that ignores `use_lit` never steps at 8 times, so it is never proven. Every deploy clears the cache (`optimize:clear`), and so does a day with no proving route. Until another route on foot proves the server, a route lit everywhere shows no reading. The planner does not keep that read in its one-hour cache, so the same route reads again on its next draw or save. A route saved before the server is proven again is saved with no reading, and keeps none: `routes:details` reads only routes saved with no details.
+
+Set `VALHALLA_STREET_LIGHTS=false` in `apps/app/.env` to turn off both the reading and Lit streets first, for a server older than 3.4.
+
 ## What still uses the network
 
 Map tiles come from OpenFreeMap, `OPENFREEMAP_URL` in `apps/app/.env`. The server reads water, toilets, and cafés out of the same tiles. Place names come from Nominatim, `NOMINATIM_URL`.

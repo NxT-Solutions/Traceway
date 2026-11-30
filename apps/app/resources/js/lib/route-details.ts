@@ -39,8 +39,15 @@ export type Stop = {
 };
 
 /**
+ * On foot, the metres with street lights on the map, of the metres the map
+ * server matched.
+ */
+export type StreetLights = { lit_metres: number; measured_metres: number };
+
+/**
  * How a finished line climbs, what it runs on, where it turns, and where to
  * stop. The profile is pairs of metres from the start and height in metres.
+ * Street lights come only on foot, and not on rides or older routes.
  */
 export type RouteDetails = {
     profile: [number, number][];
@@ -49,7 +56,95 @@ export type RouteDetails = {
     surfaces: { surface: RoadSurface; metres: number }[];
     cues: Cue[];
     stops: Stop[];
+    street_lights?: StreetLights | null;
 };
+
+/**
+ * The details of a line in the planner, with about how long it takes at an
+ * easy pace, in seconds. The time is null when the climb did not load.
+ */
+export type PlannedRouteDetails = RouteDetails & {
+    moving_seconds?: number | null;
+};
+
+const isCount = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+/**
+ * The street lights of a route, when they were read and make sense: some
+ * metres matched, and no more lit than matched. Null otherwise.
+ */
+export function readStreetLights(details: RouteDetails): StreetLights | null {
+    const lights: unknown = details.street_lights;
+
+    if (typeof lights !== 'object' || lights === null) {
+        return null;
+    }
+
+    const { lit_metres: lit, measured_metres: measured } = lights as Record<
+        string,
+        unknown
+    >;
+
+    return isCount(lit) && isCount(measured) && measured > 0 && lit <= measured
+        ? { lit_metres: lit, measured_metres: measured }
+        : null;
+}
+
+/**
+ * About how long a route takes at an easy pace, in seconds, from an answer
+ * that carries moving_seconds. Null when it is missing or not a time.
+ */
+export function readMovingSeconds(value: unknown): number | null {
+    if (typeof value !== 'object' || value === null) {
+        return null;
+    }
+
+    const seconds = (value as Record<string, unknown>).moving_seconds;
+
+    return isCount(seconds) ? seconds : null;
+}
+
+/**
+ * What the street-light line says: at least so many kilometres of the
+ * route's, none on the map, or that they could not be checked.
+ */
+export type StreetLightsLine =
+    | { kind: 'at_least'; lit: string; total: string }
+    | { kind: 'none' }
+    | { kind: 'unchecked' };
+
+/**
+ * The street-light line for a route of so many metres, rounded down to
+ * 0.1 km. None only when most of the route was read; otherwise it could not
+ * be checked. With nothing read, it says so only when Lit streets first was
+ * chosen, and otherwise nothing.
+ */
+export function streetLightsLine(
+    details: RouteDetails,
+    totalMetres: number,
+    litChosen: boolean,
+): StreetLightsLine | null {
+    const lights = readStreetLights(details);
+
+    if (lights === null) {
+        return litChosen ? { kind: 'unchecked' } : null;
+    }
+
+    const lit = Math.floor(Math.min(lights.lit_metres, totalMetres) / 100) / 10;
+
+    if (lit >= 0.1) {
+        return {
+            kind: 'at_least',
+            lit: lit.toFixed(1),
+            total: (totalMetres / 1000).toFixed(1),
+        };
+    }
+
+    return lights.measured_metres >= 0.8 * totalMetres
+        ? { kind: 'none' }
+        : { kind: 'unchecked' };
+}
 
 export const surfaceLabels: Record<RoadSurface, string> = {
     paved: 'Paved',
@@ -144,14 +239,15 @@ function csrfToken(): string {
 }
 
 /**
- * Asks the planner for the details of a finished line. Null when the map
- * server did not answer: the route still works without them.
+ * Asks the planner for the details of a finished line, with its time at an
+ * easy pace (read it with readMovingSeconds). Null when the map server did not
+ * answer: the route still works without them.
  */
 export async function fetchDetails(
     sport: string,
     coordinates: Coordinate[],
     signal: AbortSignal,
-): Promise<RouteDetails | null> {
+): Promise<PlannedRouteDetails | null> {
     const response = await fetch('/routes/details', {
         method: 'POST',
         headers: {

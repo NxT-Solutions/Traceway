@@ -126,7 +126,10 @@ export const Empty: Story = {
 /** What the page copied, caught by the story that runs now. */
 let copies: ReturnType<typeof catchCopies> = { copied: [], restore: () => {} };
 
-/** Opening a route shows its figures, then the climb and surfaces the server kept with it. Copy link copies its share link. */
+/**
+ * Opening a route shows its figures, what it was planned with, and when to start to be back before sunset, then
+ * the climb, surfaces, and street lights the server kept with it. Copy link copies its share link.
+ */
 export const OpenARoute: Story = {
     beforeEach: () => {
         copies = catchCopies();
@@ -142,21 +145,55 @@ export const OpenARoute: Story = {
             await expect(canvas.getByText('Distance')).toBeVisible();
         });
 
-        await step('Its climb and surfaces arrive', async () => {
+        await step('It was planned with Lit streets first', async () => {
+            const detail = within(
+                (await canvas.findByRole('region', { name: 'Daylight' }))
+                    .parentElement as HTMLElement,
+            );
             await expect(
-                await canvas.findByRole(
-                    'slider',
-                    { name: 'Height along the route' },
+                detail.getByText(/^Run · .* · Lit streets$/),
+            ).toBeVisible();
+        });
+
+        await step('When to start, once the time arrives', async () => {
+            const daylight = within(
+                canvas.getByRole('region', { name: 'Daylight' }),
+            );
+            await expect(
+                await daylight.findByText(
+                    /^Start by \d\d:\d\d to be back before sunset at \d\d:\d\d\.$/,
+                    {},
                     answer,
                 ),
             ).toBeVisible();
             await expect(
-                canvas.getByRole('list', { name: 'Surfaces' }),
+                daylight.getByText(/^About .* at an easy pace, plus stops\.$/),
             ).toBeVisible();
-            await expect(
-                server.sent('GET', `/routes/saved/${route?.id}/details`),
-            ).toHaveLength(1);
         });
+
+        await step(
+            'Its climb, surfaces, and street lights arrive',
+            async () => {
+                await expect(
+                    await canvas.findByRole(
+                        'slider',
+                        { name: 'Height along the route' },
+                        answer,
+                    ),
+                ).toBeVisible();
+                await expect(
+                    canvas.getByRole('list', { name: 'Surfaces' }),
+                ).toBeVisible();
+                await expect(
+                    canvas.getByText(
+                        /^Street lights: at least \d+\.\d km of \d+\.\d km\.$/,
+                    ),
+                ).toBeVisible();
+                await expect(
+                    server.sent('GET', `/routes/saved/${route?.id}/details`),
+                ).toHaveLength(1);
+            },
+        );
 
         await step('Copy its share link', async () => {
             await userEvent.click(
@@ -347,7 +384,7 @@ export const SendFromTheLibrary: Story = {
     },
 };
 
-/** A duathlon shows one land leg's climb at a time. */
+/** A duathlon shows one land leg's climb at a time, and the sun at its start, with no time for the session. */
 export const MultisportRoute: Story = {
     play: async ({ canvasElement, step }) => {
         const canvas = within(canvasElement);
@@ -362,6 +399,9 @@ export const MultisportRoute: Story = {
                 { name: 'Height along the route' },
                 answer,
             );
+            await expect(
+                canvas.getByRole('region', { name: 'Daylight' }),
+            ).toHaveTextContent(/^Sunset is at \d\d:\d\d\.$/);
         });
 
         await step('Leg 2, the ride', async () => {
@@ -387,5 +427,192 @@ export const Phone: Story = {
         await expect(
             await within(canvasElement).findByText('6 routes'),
         ).toBeVisible();
+    },
+};
+
+/**
+ * On a phone, late on a November afternoon (16:15 in Brussels), the morning run's details are taller than its sheet:
+ * the time, the after-dark verdict, the climb, the surfaces, and the street lights. The sheet keeps its handle at the
+ * top and its details scroll under it, so Copy link, Open, and Send to device can still be reached.
+ */
+export const PhoneRouteDetails: Story = {
+    globals: { viewport: { value: 'phone', isRotated: false } },
+    parameters: {
+        clock: { now: '2026-11-29T15:15:00Z', timeZone: 'Europe/Brussels' },
+    },
+    beforeEach: () => {
+        copies = catchCopies();
+
+        return copies.restore;
+    },
+    play: async ({ canvasElement, step }) => {
+        const canvas = within(canvasElement);
+        const [route] = libraryRoutes;
+        const region = await canvas.findByRole('region', {
+            name: 'Saved routes',
+        });
+        const sheet = within(region);
+
+        await step('Open the morning run from the sheet', async () => {
+            await userEvent.click(
+                sheet.getByRole('button', { name: /^6 routes/ }),
+            );
+            await userEvent.click(
+                await sheet.findByText('Westerlo morning run', {
+                    selector: '.sheet-card .title',
+                }),
+            );
+            await sheet.findByRole('heading', {
+                name: 'Westerlo morning run',
+                level: 2,
+            });
+        });
+
+        await step(
+            'Its time, the after-dark verdict, and its street lights arrive',
+            async () => {
+                const daylight = within(
+                    sheet.getByRole('region', { name: 'Daylight' }),
+                );
+                await expect(
+                    await daylight.findByText(
+                        /^About .* at an easy pace, plus stops\.$/,
+                        {},
+                        answer,
+                    ),
+                ).toBeInTheDocument();
+                await expect(
+                    daylight.getByText(
+                        /^Sunset is at \d\d:\d\d\. Start now and you are back about \d\d:\d\d, after dark\.$/,
+                    ),
+                ).toBeInTheDocument();
+                await expect(
+                    await sheet.findByText(
+                        /^Street lights: at least \d+\.\d km of \d+\.\d km\.$/,
+                        {},
+                        answer,
+                    ),
+                ).toBeInTheDocument();
+            },
+        );
+
+        await step('The details scroll under the handle', async () => {
+            const detail =
+                region.querySelector<HTMLElement>(':scope > .detail');
+            await expect(detail).not.toBeNull();
+            await expect(
+                getComputedStyle(detail as HTMLElement).overflowY,
+            ).toBe('auto');
+            await expect(detail?.scrollHeight).toBeGreaterThan(
+                detail?.clientHeight ?? 0,
+            );
+        });
+
+        await step('Scroll to Copy link and copy the link', async () => {
+            const copy = sheet.getByRole('button', { name: 'Copy link' });
+            copy.scrollIntoView({ block: 'nearest' });
+            const handle = (
+                region.querySelector('.grab') as HTMLElement
+            ).getBoundingClientRect();
+            const box = copy.getBoundingClientRect();
+            // The sheet itself stays put, with its handle at the top; only its details moved.
+            await expect(region.scrollTop).toBe(0);
+            await expect(handle.top).toBeGreaterThanOrEqual(
+                region.getBoundingClientRect().top,
+            );
+            await expect(box.top).toBeGreaterThanOrEqual(handle.bottom);
+            await expect(box.bottom).toBeLessThanOrEqual(window.innerHeight);
+            await expect(box.bottom).toBeLessThanOrEqual(
+                region.getBoundingClientRect().bottom,
+            );
+            await userEvent.click(copy);
+            await expect(
+                await sheet.findByRole('button', { name: 'Copied' }),
+            ).toBeVisible();
+            await expect(copies.copied).toEqual([route?.url]);
+            await expect(
+                sheet.getByRole('button', { name: 'Send to device' }),
+            ).toBeVisible();
+        });
+
+        await step('Enter on the handle goes back to the list', async () => {
+            sheet.getByRole('button', { name: 'Show all routes' }).focus();
+            await userEvent.keyboard('{Enter}');
+            await expect(
+                await sheet.findByText('Westerlo duathlon', {
+                    selector: '.sheet-card .title',
+                }),
+            ).toBeVisible();
+        });
+    },
+};
+
+/**
+ * On a phone on its side the sheet is short, so a route's details are taller than it from the start. A route opened
+ * from a scrolled list starts at its top, with its name in view, and going back starts the list at its top too.
+ */
+export const PhoneOnItsSideFromAScrolledList: Story = {
+    globals: { viewport: { value: 'phoneSide', isRotated: false } },
+    play: async ({ canvasElement, step }) => {
+        const canvas = within(canvasElement);
+        const region = await canvas.findByRole('region', {
+            name: 'Saved routes',
+        });
+        const sheet = within(region);
+        const scroller = (selector: string): HTMLElement => {
+            const node = region.querySelector<HTMLElement>(
+                `:scope > ${selector}`,
+            );
+
+            if (node === null) {
+                throw new Error(`No ${selector} in the sheet`);
+            }
+
+            return node;
+        };
+
+        await step('Open the list and scroll it down', async () => {
+            await userEvent.click(
+                sheet.getByRole('button', { name: /^6 routes/ }),
+            );
+            await sheet.findByText('Westerlo duathlon', {
+                selector: '.sheet-card .title',
+            });
+            const list = scroller('.scroll');
+            list.scrollTop = list.scrollHeight;
+            await expect(list.scrollTop).toBeGreaterThan(0);
+        });
+
+        await step('The duathlon opens at the top of its details', async () => {
+            await userEvent.click(
+                sheet.getByText('Westerlo duathlon', {
+                    selector: '.sheet-card .title',
+                }),
+            );
+            const heading = await sheet.findByRole('heading', {
+                name: 'Westerlo duathlon',
+                level: 2,
+            });
+            const detail = scroller('.detail');
+            await expect(detail.scrollHeight).toBeGreaterThan(
+                detail.clientHeight,
+            );
+            await expect(detail.scrollTop).toBe(0);
+            await expect(
+                heading.getBoundingClientRect().top,
+            ).toBeGreaterThanOrEqual(detail.getBoundingClientRect().top);
+        });
+
+        await step('All routes starts the list at its top', async () => {
+            const detail = scroller('.detail');
+            detail.scrollTop = detail.scrollHeight;
+            await userEvent.click(
+                sheet.getByRole('button', { name: 'All routes' }),
+            );
+            await sheet.findByText('Westerlo duathlon', {
+                selector: '.sheet-card .title',
+            });
+            await expect(scroller('.scroll').scrollTop).toBe(0);
+        });
     },
 };
