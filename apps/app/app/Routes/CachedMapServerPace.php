@@ -48,7 +48,9 @@ final readonly class CachedMapServerPace implements MapServerPace
 
     public function admit(int $requests): void
     {
-        throw_if($this->repository->has($this->resting()), MapServerBusy::class, 'Traceway is giving the map server a rest.');
+        $restingUntil = $this->repository->get($this->resting());
+
+        throw_if($restingUntil !== null, MapServerBusy::after($this->secondsLeft($restingUntil), 'Traceway is giving the map server a rest.'));
 
         if ($this->perMinute <= 0 || $requests <= 0) {
             return;
@@ -70,7 +72,20 @@ final readonly class CachedMapServerPace implements MapServerPace
             return;
         }
 
-        $this->repository->put($this->resting(), value: true, ttl: self::REST_SECONDS);
+        // When the rest ends, so a rider asking during it hears how long is left.
+        $this->repository->put($this->resting(), value: now()->getTimestamp() + self::REST_SECONDS, ttl: self::REST_SECONDS);
+    }
+
+    /**
+     * What is left of a rest, in whole seconds. A rest stored before it kept its end lasts its full length.
+     */
+    private function secondsLeft(mixed $restingUntil): int
+    {
+        if (! is_int($restingUntil)) {
+            return self::REST_SECONDS;
+        }
+
+        return clamp($restingUntil - now()->getTimestamp(), 1, self::REST_SECONDS);
     }
 
     /**
@@ -80,7 +95,7 @@ final readonly class CachedMapServerPace implements MapServerPace
     private function takeTurn(): void
     {
         for ($waited = 0; ! $this->repository->add('map-server:'.$this->server.':turn', value: true, ttl: 1); $waited += self::STEP_MILLISECONDS) {
-            throw_if($waited >= self::TURN_WAIT_MILLISECONDS, MapServerBusy::class, 'Traceway waited too long for its turn at the map server.');
+            throw_if($waited >= self::TURN_WAIT_MILLISECONDS, MapServerBusy::after(1, 'Traceway waited too long for its turn at the map server.'));
 
             Sleep::for(self::STEP_MILLISECONDS)->milliseconds();
         }
@@ -100,7 +115,8 @@ final readonly class CachedMapServerPace implements MapServerPace
         $emptyAt = max(is_numeric($stored) ? (float) $stored : 0.0, $now) + $requests * 60 / $this->perMinute;
         $wait = $emptyAt - $now - 60;
 
-        throw_if($wait > self::SHARE_WAIT_SECONDS, MapServerBusy::class, 'Traceway asked the map server for enough this minute.');
+        // The share has room for these requests once the wait is down to what a request may wait.
+        throw_if($wait > self::SHARE_WAIT_SECONDS, MapServerBusy::after(max(1, (int) ceil($wait - self::SHARE_WAIT_SECONDS)), 'Traceway asked the map server for enough this minute.'));
 
         $this->repository->put($key, $emptyAt, (int) ceil($emptyAt - $now) + 1);
 

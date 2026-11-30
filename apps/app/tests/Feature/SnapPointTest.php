@@ -2,12 +2,15 @@
 
 declare(strict_types=1);
 
+use App\Domain\Routing\MapServerBusy;
+use App\Domain\Routing\MapServerPace;
 use App\Integrations\Valhalla\ValhallaConnector;
 use App\Models\User;
 use App\Routes\CachedMapServerPace;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Testing\TestResponse;
 use Saloon\Config;
 use Saloon\Exceptions\Request\FatalRequestException;
 use Saloon\Http\Faking\MockClient;
@@ -176,7 +179,8 @@ it('says the map is busy, not that no road is near, when the routing engine keep
             'sport' => 'road',
         ])
         ->assertServiceUnavailable()
-        ->assertJsonPath('message', 'The map is busy. Try again in a moment.');
+        ->assertJsonPath('message', 'The map is busy. Try again in a moment.')
+        ->assertHeader('Retry-After', (string) MapServerBusy::RETRY_SECONDS);
 
     $mockClient->assertSentCount(2);
     // A busy router is not an error in Traceway.
@@ -200,7 +204,8 @@ it('says the map is busy, without asking again, when the routing engine refuses 
             'sport' => 'road',
         ])
         ->assertServiceUnavailable()
-        ->assertJsonPath('message', 'The map is busy. Try again in a moment.');
+        ->assertJsonPath('message', 'The map is busy. Try again in a moment.')
+        ->assertHeaderMissing('Retry-After');
 
     $mockClient->assertSentCount(1);
     expect($slept)->toBe([]);
@@ -221,7 +226,8 @@ it('says the map is busy when the routing engine answers something that is not a
     Exceptions::assertReportedCount(1);
 });
 
-it('says the map is busy after a timeout, without asking again', function (): void {
+it('says the map is busy after a timeout, without asking again or reporting it', function (): void {
+    Exceptions::fake();
     Config::sleepUsing(static function (): void {});
     $attempts = 0;
     $timeout = function (PendingRequest $pendingRequest) use (&$attempts): FatalRequestException {
@@ -238,16 +244,53 @@ it('says the map is busy after a timeout, without asking again', function (): vo
             'sport' => 'road',
         ])
         ->assertServiceUnavailable()
-        ->assertJsonPath('message', 'The map is busy. Try again in a moment.');
+        ->assertJsonPath('message', 'The map is busy. Try again in a moment.')
+        ->assertHeader('Retry-After', (string) MapServerBusy::RETRY_SECONDS);
 
     expect($attempts)->toBe(1);
+    // A server that could not be reached is busy, like one that turned Traceway away: nothing to fix.
+    Exceptions::assertNothingReported();
 });
 
-it('reports only the kind of failure, never where the rider is', function (): void {
+it('does not rest Traceway when one lookup cannot reach the map server', function (): void {
     Exceptions::fake();
-    snapConnector(
-        MockResponse::make()->throw(fn (PendingRequest $pendingRequest): FatalRequestException => new FatalRequestException(new RuntimeException('cURL error 28: timed out at 51.0573,3.7291'), $pendingRequest)),
-    );
+    $mock = new MockClient([
+        MockResponse::make()->throw(fn (PendingRequest $pendingRequest): FatalRequestException => new FatalRequestException(new RuntimeException('Connection refused'), $pendingRequest)),
+        MockResponse::make([['edges' => [['correlated_lat' => 51.0501, 'correlated_lon' => 3.7202]]]], 200),
+    ]);
+    $connector = new ValhallaConnector('https://valhalla.test', new CachedMapServerPace(resolve(Repository::class)));
+    $connector->withMockClient($mock);
+
+    app()->instance(ValhallaConnector::class, $connector);
+
+    $snap = fn (): TestResponse => $this->actingAs(User::factory()->create())
+        ->postJson(route('routes.snap'), [
+            'latitude' => 51.05,
+            'longitude' => 3.72,
+            'sport' => 'road',
+        ]);
+
+    $snap()->assertServiceUnavailable();
+    // Resting, Traceway would refuse this one before sending it.
+    $snap()->assertOk()->assertJsonPath('latitude', 51.0501);
+
+    Exceptions::assertNothingReported();
+});
+
+it('reports only the kind of a fault of its own, never where the rider is', function (): void {
+    Exceptions::fake();
+    $connector = new ValhallaConnector('https://valhalla.test', new class implements MapServerPace
+    {
+        public function admit(int $requests): void
+        {
+            throw new RuntimeException('The pace broke at 51.0573,3.7291.');
+        }
+
+        public function rest(): void {}
+    });
+    $connector->withMockClient(new MockClient([MockResponse::make([], 200)]));
+
+    app()->instance(ValhallaConnector::class, $connector);
 
     $this->actingAs(User::factory()->create())
         ->postJson(route('routes.snap'), [
@@ -255,11 +298,11 @@ it('reports only the kind of failure, never where the rider is', function (): vo
             'longitude' => 3.7291,
             'sport' => 'road',
         ])
-        ->assertServiceUnavailable();
+        ->assertServiceUnavailable()
+        ->assertHeaderMissing('Retry-After');
 
-    Exceptions::assertReported(fn (RuntimeException $runtimeException): bool => ! str_contains($runtimeException->getMessage(), '51.0573'));
+    Exceptions::assertReported(fn (RuntimeException $runtimeException): bool => $runtimeException->getMessage() === 'The road snap failed with RuntimeException.');
     Exceptions::assertReportedCount(1);
-    Exceptions::assertNotReported(FatalRequestException::class);
 });
 
 it('says the map is busy, and asks and reports nothing, while Traceway rests from the map server', function (): void {
@@ -280,7 +323,8 @@ it('says the map is busy, and asks and reports nothing, while Traceway rests fro
             'sport' => 'road',
         ])
         ->assertServiceUnavailable()
-        ->assertJsonPath('message', 'The map is busy. Try again in a moment.');
+        ->assertJsonPath('message', 'The map is busy. Try again in a moment.')
+        ->assertHeader('Retry-After', (string) CachedMapServerPace::REST_SECONDS);
 
     $mock->assertNothingSent();
     Exceptions::assertNothingReported();

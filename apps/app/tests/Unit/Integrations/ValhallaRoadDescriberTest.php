@@ -488,6 +488,26 @@ it('asks once more for what a busy server turned away', function (): void {
     $mock->assertSentCount(6);
 });
 
+it('says to wait out the rest it started when every part is turned away as busy', function (): void {
+    $mock = new MockClient([
+        TraceRouteRequest::class => MockResponse::make(['error_code' => 429, 'error' => 'Too many requests'], 429),
+        TraceAttributesRequest::class => MockResponse::make(['error_code' => 429, 'error' => 'Too many requests'], 429),
+        HeightRequest::class => MockResponse::make(['error_code' => 429, 'error' => 'Too many requests'], 429),
+    ]);
+    $connector = new ValhallaConnector('https://valhalla.test', new CachedMapServerPace(new Repository(new ArrayStore)));
+    $connector->withMockClient($mock);
+
+    try {
+        new ValhallaRoadDescriber($connector, retryPauseMilliseconds: 0)->describe(Sport::Road, describedLine());
+        test()->fail('A line with no answer was described.');
+    } catch (MapServerBusy $mapServerBusy) {
+        // The batch got no answer, so Traceway rests, and the second try waits for that rest to end.
+        expect($mapServerBusy->retryAfterSeconds)->toBe(CachedMapServerPace::REST_SECONDS);
+    }
+
+    $mock->assertSentCount(3);
+});
+
 it('keeps what came back when the heights are turned away as busy, even the second time', function (): void {
     $mock = new MockClient([
         TraceRouteRequest::class => traceRouteResponse(),

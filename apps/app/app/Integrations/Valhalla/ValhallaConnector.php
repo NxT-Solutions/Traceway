@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Integrations\Valhalla;
 
+use App\Domain\Routing\MapServerBusy;
 use App\Domain\Routing\MapServerPace;
 use Override;
 use Saloon\Exceptions\Request\FatalRequestException;
@@ -22,6 +23,10 @@ use Saloon\Traits\Plugins\HasTimeout;
  * on part of a batch is the server asking to slow down, not a server down for
  * everyone: that part fails, the rest of the batch counts, and the requests
  * go out a few at a time so it is asked less.
+ *
+ * A request sent on its own that cannot reach the server, or gets no answer
+ * in time, is the server being busy, like a batch with no answer. It is one
+ * lookup, not the server down for everyone, so Traceway does not rest for it.
  */
 final class ValhallaConnector extends Connector
 {
@@ -47,7 +52,11 @@ final class ValhallaConnector extends Connector
     {
         $this->mapServerPace?->admit(1);
 
-        return parent::send($request, $mockClient, $handleRetry);
+        try {
+            return parent::send($request, $mockClient, $handleRetry);
+        } catch (FatalRequestException $fatalRequestException) {
+            throw new MapServerBusy('The map server could not be reached.', $fatalRequestException->getCode(), previous: $fatalRequestException);
+        }
     }
 
     #[Override]

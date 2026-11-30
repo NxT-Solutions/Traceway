@@ -6,6 +6,7 @@ namespace App\Integrations\Valhalla;
 
 use App\Domain\Routing\AvoidedStretches;
 use App\Domain\Routing\EdgeFinder;
+use App\Domain\Routing\MapServerBusy;
 use App\Domain\Routing\RoadEdge;
 use App\Domain\Routing\Sport;
 use App\Domain\Routing\Surface;
@@ -34,6 +35,8 @@ final readonly class ValhallaEdgeFinder implements EdgeFinder
             costingOptions: $costing['costing_options'],
         ));
 
+        // A server that turned Traceway away, or broke, is busy: the rider tries again. Any other refusal is a fault.
+        throw_if($response->status() === 429 || $response->serverError(), MapServerBusy::class, 'The map server did not answer the lookup ('.$response->status().').');
         throw_if($response->failed() || ! JsonBody::readable($response), RuntimeException::class, 'The router did not find the way under the point.');
 
         $edge = $response->json('0.edges.0');

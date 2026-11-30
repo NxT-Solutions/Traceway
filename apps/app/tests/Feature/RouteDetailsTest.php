@@ -27,6 +27,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\URL;
 use Inertia\Testing\AssertableInertia as Assert;
+use Saloon\Exceptions\Request\FatalRequestException;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Http\PendingRequest;
@@ -175,25 +176,52 @@ it('says so when the stops do not load', function (): void {
         ->assertJsonPath('message', 'Water and cafés did not load. The route still works.');
 });
 
-it('says so when the map server does not answer', function (): void {
+it('says the map is busy, and when to ask again, when the map server does not answer', function (): void {
+    Exceptions::fake();
+    $unreached = fn (PendingRequest $pendingRequest): FatalRequestException => new FatalRequestException(new RuntimeException('Connection refused'), $pendingRequest);
+    $connector = new ValhallaConnector('https://valhalla.test');
+    $connector->withMockClient(new MockClient([
+        TraceRouteRequest::class => MockResponse::make()->throw($unreached),
+        TraceAttributesRequest::class => MockResponse::make()->throw($unreached),
+        HeightRequest::class => MockResponse::make()->throw($unreached),
+    ]));
+    app()->instance(RouteDetailsSource::class, new RouteDetailer(
+        new ValhallaRoadDescriber($connector, retryPauseMilliseconds: 0),
+        new class implements StopFinder
+        {
+            public function along(Sport $sport, array $line): array
+            {
+                return [];
+            }
+        },
+    ));
+
     $this->actingAs(User::factory()->create())
         ->postJson(route('routes.details'), ['sport' => 'road', 'coordinates' => detailsLine()])
-        ->assertStatus(502)
-        ->assertJsonPath('message', 'The climb and the turns did not load. The route still works.');
+        ->assertServiceUnavailable()
+        ->assertHeader('Retry-After', (string) MapServerBusy::RETRY_SECONDS)
+        ->assertJsonPath('message', 'The map is busy, so the climb and the turns come a little later.');
+
+    Exceptions::assertNothingReported();
 });
 
-it('reports nothing when the map server is busy', function (): void {
-    Exceptions::fake();
-    app()->instance(RouteDetailsSource::class, new class implements RouteDetailsSource
+/**
+ * A source of details that fails every line with this exception.
+ */
+function failingDetails(RuntimeException $runtimeException): void
+{
+    app()->instance(RouteDetailsSource::class, new readonly class($runtimeException) implements RouteDetailsSource
     {
+        public function __construct(private RuntimeException $runtimeException) {}
+
         public function for(Sport $sport, array $line): RouteDetails
         {
-            throw new MapServerBusy('The router could not describe that line (route unreachable, surface unreachable, height unreachable).');
+            throw $this->runtimeException;
         }
 
         public function road(Sport $sport, array $line): RouteDetails
         {
-            throw new MapServerBusy('The router could not describe that line (route unreachable, surface unreachable, height unreachable).');
+            throw $this->runtimeException;
         }
 
         public function stops(Sport $sport, array $line): array
@@ -201,13 +229,32 @@ it('reports nothing when the map server is busy', function (): void {
             return [];
         }
     });
+}
+
+it('reports nothing when the map server is busy, and says how long it rests', function (): void {
+    Exceptions::fake();
+    failingDetails(new MapServerBusy('Traceway is giving the map server a rest.', retryAfterSeconds: 75));
+
+    $this->actingAs(User::factory()->create())
+        ->postJson(route('routes.details'), ['sport' => 'road', 'coordinates' => detailsLine()])
+        ->assertServiceUnavailable()
+        ->assertHeader('Retry-After', '75')
+        ->assertJsonPath('message', 'The map is busy, so the climb and the turns come a little later.');
+
+    Exceptions::assertNothingReported();
+});
+
+it('reports a fault that is not a busy map server, and does not ask for another try', function (): void {
+    Exceptions::fake();
+    failingDetails(new RuntimeException('The router could not describe that line (route 400).'));
 
     $this->actingAs(User::factory()->create())
         ->postJson(route('routes.details'), ['sport' => 'road', 'coordinates' => detailsLine()])
         ->assertStatus(502)
+        ->assertHeaderMissing('Retry-After')
         ->assertJsonPath('message', 'The climb and the turns did not load. The route still works.');
 
-    Exceptions::assertNothingReported();
+    Exceptions::assertReported(RuntimeException::class);
 });
 
 it('refuses a line it cannot read', function (array $payload): void {

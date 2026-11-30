@@ -100,6 +100,18 @@ it('does not rest for one slow or failed request on its own', function (): void 
     $mock->assertSentCount(3);
 });
 
+it('counts a request on its own that cannot reach the server as busy, without resting', function (): void {
+    [$connector, $mock] = pacedValhalla(60, unreached(), MockResponse::make([], 200));
+
+    expect(fn () => $connector->send(new LocateRequest(51.05, 3.72, 'bicycle', [])))
+        ->toThrow(MapServerBusy::class, 'The map server could not be reached.');
+
+    // Resting, Traceway would refuse this one before sending it.
+    expect($connector->send(new RouteRequest([]))->status())->toBe(200);
+
+    $mock->assertSent(RouteRequest::class);
+});
+
 it('does not ask a lookup again at once when the server turns it away as busy', function (): void {
     Config::sleepUsing(static function (): void {});
     $asked = 0;
