@@ -84,7 +84,7 @@
         "msw-storybook-addon": "3.0.3",
         "playwright": "1.65.1",
         "playwright-core": "1.65.1",
-        "storybook": "10.6.9",
+        "storybook": "11.0.2",
         "vite-plus": "1.8.0",
         "vitest": "5.1.1"
     },
